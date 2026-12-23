@@ -1,27 +1,21 @@
 /* Dayman — all screen rendering, shared UI helpers, buildBlocks. */
 
-import { $, $$, LS, now, today, prettyDate, human, clockOf, uid, titleCase } from './utils.js';
+import { $, $$, LS, now, today, prettyDate, human, clockOf, uid, esc } from './utils.js';
 import { plan, getSession, setSession, history, averages } from './state.js';
-import { parseTasks, durationHint, cleanName } from './parsing.js';
+import { parseTasks, durationHint, cleanName, hasClockTime } from './parsing.js';
+import { TECHS, layoutPlan, shareTime } from './engine.js';
 import { speak } from './speech.js';
 import { releaseWakeLock } from './platform.js';
 import {
-  xpForDay, streakOf, checkUnlocks, dayCounts, dayActive,
+  xpForDay, streakOf, checkUnlocks, dayCounts, dayActive, isDone,
   totalXp, levelOf, lastDays, shiftIso, dateOf, isoOf,
   earnedBadges, BADGES, localStanding, streakAtRisk
 } from './gamification.js';
 import { stopTick, setFinishDayFn, setBuildBlocksFn, setShowFn } from './session.js';
 import { hideScanlines, burst, levelUpFlash } from './confetti.js';
 import { allDone, fanfare8bit, levelUp } from './audio.js';
-import { syncUp } from './sync.js';
-import { fetchLeaderboard, syncLeaderboard } from './leaderboard.js';
-
-var TECHS = {
-  pomodoro: { name: 'Pomodoro', focus: 25, brk: 5, longEvery: 4, longBrk: 15 },
-  '5217': { name: '52 / 17', focus: 52, brk: 17, longEvery: 0, longBrk: 0 },
-  deep: { name: 'Deep Blocks', focus: 50, brk: 10, longEvery: 0, longBrk: 0 },
-  custom: { name: 'Custom', focus: 30, brk: 7, longEvery: 0, longBrk: 0 }
-};
+import { syncNow } from './sync.js';
+import { fetchLeaderboard, syncLeaderboard, rankPlayers } from './leaderboard.js';
 
 // ---- screen helper ----
 export function show(name) {
@@ -69,7 +63,7 @@ function statRow(items) {
 
 function sec(title) {
   var s = document.createElement('div'); s.className = 'psec';
-  if (title) { var h = document.createElement('h3'); h.textContent = titleCase(title); s.appendChild(h); }
+  if (title) { var h = document.createElement('h3'); h.textContent = title; s.appendChild(h); }
   return s;
 }
 
@@ -82,23 +76,26 @@ function emptyEl(text) {
 }
 
 // ---- observation (used by both Recap and Progress) ----
+function extText(n) { return n ? n + ' extension' + (n === 1 ? '' : 's') : 'no extensions'; }
+
+function names(tasks) { return tasks.map(function (t) { return t.name; }).join(', '); }
+
+// What was finished comes first; timing only matters for finished work.
 function observation(rec) {
-  var lines = [];
+  var done = rec.tasks.filter(isDone), open = rec.tasks.filter(function (t) { return !isDone(t); });
+  var total = rec.tasks.length, focus = human(rec.focus), lines = [];
+  if (!rec.focus) lines.push('No focused time was recorded.');
+  else if (!done.length) lines.push('You focused for ' + focus + ' but did not finish a task.');
+  else if (!open.length) lines.push('You finished ' + (total === 1 ? 'your task' : 'all ' + total + ' tasks') + ' in ' + focus + ' of focus.');
+  else lines.push('You finished ' + done.length + ' of ' + total + ' tasks in ' + focus + ' of focus.');
   var worst = null;
-  rec.tasks.forEach(function (t) {
-    if (!t.actual) return;
-    var d = t.actual - t.planned;
-    if (!worst || d > worst.d) worst = { t: t, d: d };
+  done.forEach(function (t) {
+    var d = (t.actual || 0) - (t.planned || 0);
+    if (d >= 5 && (!worst || d > worst.d)) worst = { t: t, d: d };
   });
-  if (worst && worst.d >= 5) {
-    lines.push(titleCase(worst.t.name) + ' took ~' + worst.t.actual + ' min — you planned ' + worst.t.planned + '. Try ' + (Math.ceil(worst.t.actual / 5) * 5) + ' next time.');
-  } else if (rec.focus === 0) {
-    lines.push('No focused time today — shorter blocks might help tomorrow.');
-  } else {
-    lines.push('You landed close to plan — ' + human(rec.focus) + ' focused with ' + rec.ext + ' overrun' + (rec.ext === 1 ? '' : 's') + '. Keep the same block size.');
-  }
-  var skipped = rec.tasks.filter(function (t) { return !t.actual; });
-  if (skipped.length) lines.push('Skipped: ' + skipped.map(function (t) { return titleCase(t.name); }).join(', ') + '.');
+  if (worst) lines.push(worst.t.name + ' took ' + human(worst.t.actual) + ' and was planned for ' + human(worst.t.planned) +
+    '. Allow ' + human(Math.ceil(worst.t.actual / 5) * 5) + ' next time.');
+  if (open.length) lines.push('Not finished: ' + names(open) + '.');
   return lines.join(' ');
 }
 
@@ -123,14 +120,18 @@ export function refreshHints() {
     seen[k] = 1;
     var c = document.createElement('span');
     c.className = 'hint-chip';
-    c.textContent = 'you usually need ~' + avg[k].avg + ' min for "' + titleCase(avg[k].name) + '"';
+    c.textContent = 'you usually need ~' + avg[k].avg + ' min for "' + avg[k].name + '"';
     box.appendChild(c);
   });
 }
 
 export function buildTasksFromInput() {
   var avg = averages();
-  var raws = parseTasks($('#tasks-input').value);
+  var text = $('#tasks-input').value;
+  // Same text as the plan being edited: keep the user's changes to it.
+  if (plan.source === text && plan.tasks.length) return;
+  plan.source = text;
+  var raws = parseTasks(text);
   plan.tasks = raws.map(function (raw) {
     var hint = durationHint(raw);
     var name = cleanName(raw);
@@ -156,119 +157,12 @@ export function breakReserve(focusMin, tech) {
 }
 
 export function allocate() {
-  var tech = currentTech();
-  var pool = plan.budget;
-  var fixed = 0, free = [];
-  plan.tasks.forEach(function (t) {
-    if (t.hinted && t.alloc > 0) fixed += t.alloc; else free.push(t);
-  });
-  // Breaks live INSIDE the budget. Reserving breaks for the whole budget
-  // over-reserves (long breaks only happen every Nth block), so settle on the
-  // focus/break split by iterating until it stops moving.
-  var focusPool = pool, guard = 0;
-  while (guard++ < 12) {
-    var next = Math.max(5, pool - breakReserve(focusPool, tech));
-    if (next === focusPool) break;
-    focusPool = next;
-  }
-  var rest = Math.max(0, focusPool - fixed);
-  if (free.length) {
-    var per = Math.max(5, Math.round((rest / free.length) / 5) * 5);
-    free.forEach(function (t) { t.alloc = per; });
-  }
-}
-
-export function planTotal() {
-  return plan.tasks.reduce(function (s, t) { return s + t.alloc; }, 0);
+  shareTime(plan.tasks, plan.budget, currentTech());
 }
 
 // ================================================================ SCHEDULE
-function blocksTotal(blocks) {
-  return blocks.reduce(function (s, b) { return s + b.min; }, 0);
-}
-
-function lastShrinkable(blocks) {
-  // Focus first: trim the last focus block that is still above the 5 min floor.
-  for (var k = blocks.length - 1; k >= 0; k--) {
-    var b = blocks[k];
-    if (b.type === 'focus' && b.min > 5) return k;
-  }
-  // Only once no focus block can give anything back do we touch breaks.
-  for (var j = blocks.length - 1; j >= 0; j--) {
-    if (blocks[j].type === 'break' && blocks[j].min > 0) return j;
-  }
-  return -1;
-}
-
-/* Fit the block list so focus + breaks land exactly on the budget: shrink the
-   last focus blocks first, then breaks; any slack goes to the last focus block. */
-export function fitToBudget(blocks, budget) {
-  budget = Math.max(5, budget || 0);
-  var guard = 0;
-  while (blocksTotal(blocks) > budget && guard++ < 600) {
-    var over = blocksTotal(blocks) - budget;
-    var i = lastShrinkable(blocks);
-    if (i < 0) break;
-    var b = blocks[i];
-    var floor = b.type === 'focus' ? 5 : 0;
-    b.min = Math.max(floor, b.min - over);
-    if (b.type === 'focus') b.plannedMin = b.min;
-  }
-  blocks = blocks.filter(function (b) { return b.min > 0; });
-  var out = [];
-  blocks.forEach(function (b) {
-    var prev = out[out.length - 1];
-    if (b.type === 'break' && (!prev || prev.type === 'break')) return;
-    out.push(b);
-  });
-  while (out.length && out[out.length - 1].type === 'break') out.pop();
-  // Any slack is spread over the trailing focus blocks in 5 min steps so a long
-  // day never ends in one absurd mega-block.
-  var slack = budget - blocksTotal(out);
-  if (slack > 0) {
-    var focusIdx = [];
-    out.forEach(function (b, i) { if (b.type === 'focus') focusIdx.push(i); });
-    var pass = 0;
-    while (slack >= 5 && focusIdx.length && pass < 400) {
-      for (var j = focusIdx.length - 1; j >= 0 && slack >= 5; j--) {
-        out[focusIdx[j]].min += 5;
-        out[focusIdx[j]].plannedMin = out[focusIdx[j]].min;
-        slack -= 5;
-      }
-      pass++;
-    }
-    // Sub-5 minute remainder (custom break lengths) goes on the last focus
-    // block so the day still lands exactly on the budget.
-    if (slack > 0) {
-      for (var k = focusIdx.length - 1; k >= 0; k--) {
-        out[focusIdx[k]].min += slack;
-        out[focusIdx[k]].plannedMin = out[focusIdx[k]].min;
-        break;
-      }
-    }
-  }
-  return out;
-}
-
 export function buildBlocks() {
-  var tech = currentTech();
-  var blocks = [], focusCount = 0;
-  plan.tasks.forEach(function (t, ti) {
-    var left = t.alloc, part = 0, total = Math.max(1, Math.ceil(t.alloc / tech.focus));
-    while (left > 0) {
-      var len = Math.min(tech.focus, left);
-      if (left - len > 0 && left - len < 5) len = left;
-      left -= len; part++;
-      blocks.push({ type: 'focus', taskId: t.id, name: t.name, min: len, plannedMin: len, part: part, parts: total });
-      focusCount++;
-      var lastOverall = (ti === plan.tasks.length - 1) && left <= 0;
-      if (!lastOverall && tech.brk > 0) {
-        var isLong = tech.longEvery && focusCount % tech.longEvery === 0;
-        blocks.push({ type: 'break', name: isLong ? 'Long Break' : 'Break', min: isLong ? tech.longBrk : tech.brk, long: !!isLong });
-      }
-    }
-  });
-  return fitToBudget(blocks, plan.budget);
+  return layoutPlan(plan.tasks, plan.budget, currentTech()).blocks;
 }
 
 export function blockMinutes(blocks) {
@@ -291,7 +185,10 @@ export function shuffleTasks() {
 
 export function cancelPlan() {
   plan.tasks = [];
-  LS.set('draft', { plan: { budget: plan.budget, tech: plan.tech }, tech: plan.tech });
+  LS.set('draft', {
+    plan: { budget: plan.budget, tech: plan.tech, customFocus: plan.customFocus, customBreak: plan.customBreak },
+    tech: plan.tech
+  });
   LS.set('lastInput', '');
   var ti = $('#tasks-input');
   if (ti) ti.value = '';
@@ -315,60 +212,77 @@ function wireDisclose(rootSel) {
   return wrap;
 }
 
+var _menuFor = null; // the task whose "more" menu is open
+var MORE_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>';
+
 export function renderSchedule(resetCollapse) {
   var ed = $('#task-editor'); ed.innerHTML = '';
+  // One block list feeds the cards, the totals and the timeline.
+  var laid = layoutPlan(plan.tasks, plan.budget, currentTech());
+  var blocks = laid.blocks;
   plan.tasks.forEach(function (t, i) {
     var row = document.createElement('div'); row.className = 'trow';
-    var tech = currentTech();
-    var parts = Math.max(1, Math.ceil(t.alloc / tech.focus));
+    var mine = blocks.filter(function (b) { return b.taskId === t.id; });
+    var parts = mine.length;
+    var placed = blockMinutes(mine).focus;
+    var meta = !parts ? human(t.alloc) + ' · does not fit today'
+      : human(placed) + (laid.left[t.id] ? ' of ' + human(t.alloc) + ' fits today' : '') +
+        ' · ' + parts + ' block' + (parts > 1 ? 's' : '');
+    var open = _menuFor === t.id;
     row.innerHTML =
-      '<input class="tname" value="" aria-label="Task name">' +
-      '<p class="tmeta">' + human(t.alloc) + ' · ' + parts + ' block' + (parts > 1 ? 's' : '') +
-      (t.fromHistory ? ' · your usual pace' : '') + '</p>' +
+      '<div class="thead"><div class="tname-wrap"><textarea class="tname" rows="1" aria-label="Task name"></textarea></div>' +
+      '<button class="tmore" data-a="menu" aria-label="Move or delete this task" aria-expanded="' + open + '">' + MORE_SVG + '</button></div>' +
+      '<p class="tmeta">' + meta +
+      (t.fromHistory ? ' · your usual pace' : '') +
+      (hasClockTime(t.name) ? '<br>Follows the list order. Fixed clock times are not supported yet.' : '') + '</p>' +
       '<div class="tctl">' +
-      '<button class="iconbtn" data-a="minus">&minus;5</button>' +
-      '<button class="iconbtn" data-a="plus">+5</button>' +
-      '<button class="iconbtn" data-a="up" aria-label="Move up">&uarr;</button>' +
-      '<button class="iconbtn" data-a="down" aria-label="Move down">&darr;</button>' +
-      '<button class="iconbtn del" data-a="del" aria-label="Delete task">Delete</button>' +
-      '</div>';
-    $('.tname', row).value = t.name;
-    $('.tname', row).addEventListener('change', function (e) {
-      var v = titleCase(e.target.value.trim());
-      t.name = v || t.name;
+      '<button class="iconbtn" data-a="minus">&minus;5 min</button>' +
+      '<button class="iconbtn" data-a="plus">+5 min</button>' +
+      '</div>' +
+      (open ? '<div class="tmenu">' +
+        '<button data-a="up"' + (i === 0 ? ' disabled' : '') + '>Move up</button>' +
+        '<button data-a="down"' + (i === plan.tasks.length - 1 ? ' disabled' : '') + '>Move down</button>' +
+        '<button class="del" data-a="del">Delete task</button></div>' : '');
+    var nameEl = $('.tname', row), wrap = $('.tname-wrap', row);
+    nameEl.value = wrap.dataset.value = t.name;
+    nameEl.addEventListener('input', function () { wrap.dataset.value = nameEl.value; });
+    nameEl.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); nameEl.blur(); } });
+    nameEl.addEventListener('change', function () {
+      t.name = nameEl.value.replace(/\s+/g, ' ').trim() || t.name;
       renderSchedule();
     });
-    $$('.iconbtn', row).forEach(function (b) {
+    $$('[data-a]', row).forEach(function (b) {
       b.addEventListener('click', function () {
         var a = b.dataset.a;
-        if (a === 'plus') t.alloc += 5;
-        if (a === 'minus') t.alloc = Math.max(5, t.alloc - 5);
+        if (a === 'menu') _menuFor = open ? null : t.id;
+        if (a === 'plus') { t.alloc += 5; t.hinted = true; }
+        if (a === 'minus') { t.alloc = Math.max(5, t.alloc - 5); t.hinted = true; }
         if (a === 'del') plan.tasks.splice(i, 1);
         if (a === 'up' && i > 0) plan.tasks.splice(i - 1, 0, plan.tasks.splice(i, 1)[0]);
         if (a === 'down' && i < plan.tasks.length - 1) plan.tasks.splice(i + 1, 0, plan.tasks.splice(i, 1)[0]);
-        t.hinted = true;
         renderSchedule();
       });
     });
     ed.appendChild(row);
   });
 
-  var blocks = buildBlocks();
   var mins = blockMinutes(blocks);
-  var used = planTotal(), tot = plan.budget;
+  var used = mins.total, tot = plan.budget;
   $('#budget-used').textContent = human(used) + ' planned';
   $('#budget-total').textContent = 'budget ' + human(tot);
   var pct = Math.min(100, Math.round(used / Math.max(1, tot) * 100));
   var fill = $('#budget-fill'); fill.style.width = pct + '%';
-  fill.classList.toggle('over', used > tot);
+  var unplaced = plan.tasks.filter(function (t) { return laid.left[t.id]; });
+  fill.classList.toggle('over', unplaced.length > 0);
   var w = $('#budget-warn');
-  var slack = tot - used - mins.brk; // breaks are already accounted for
-  if (used > tot) {
-    w.textContent = 'Your tasks add up to ' + human(used - tot) + ' over your ' + human(tot) +
-      ' budget, so the day is trimmed to fit. Trim a task to keep the whole plan.';
+  var slack = tot - used;
+  if (unplaced.length) {
+    w.textContent = 'Not everything fits in ' + human(tot) + '. Left out today: ' +
+      unplaced.map(function (t) { return t.name + ' (' + human(laid.left[t.id]) + ')'; }).join(', ') +
+      '. Shorten a task or add time to include it.';
     w.classList.remove('hidden'); w.classList.remove('info');
   } else if (slack >= 30 && plan.tasks.length) {
-    w.textContent = 'You have ' + human(slack) + ' of spare time today — add a task or give one more time.';
+    w.textContent = 'You have ' + human(slack) + ' free. Add a task, or give one more time.';
     w.classList.remove('hidden'); w.classList.add('info');
   } else w.classList.add('hidden');
 
@@ -377,7 +291,7 @@ export function renderSchedule(resetCollapse) {
     note.innerHTML = mins.brk > 0
       ? 'Breaks sit inside your budget: <strong>' + human(mins.focus) + ' focus</strong> + <strong>' +
         human(mins.brk) + ' break' + (mins.brk === 1 ? '' : 's') + '</strong> = ' + human(mins.total) + '.'
-      : 'No breaks scheduled — all <strong>' + human(mins.total) + '</strong> is focus time.';
+      : 'No breaks are needed. All <strong>' + human(mins.total) + '</strong> is focus time.';
   }
 
   var tl = $('#timeline .dh-inner'); tl.innerHTML = '';
@@ -388,8 +302,8 @@ export function renderSchedule(resetCollapse) {
     var row = document.createElement('div');
     row.className = 'tl-row' + (b.type === 'break' ? ' brk' : '');
     var label = b.type === 'focus'
-      ? titleCase(b.name) + (b.parts > 1 ? ' (' + b.part + '/' + b.parts + ')' : '')
-      : titleCase(b.name);
+      ? b.name + (b.parts > 1 ? ' (' + b.part + '/' + b.parts + ')' : '')
+      : b.name;
     if (b.type === 'focus') fcount++;
     row.innerHTML = '<div class="tl-main"><span class="tl-name"></span>' +
       '<span class="tl-len">' + b.min + 'm</span></div>' +
@@ -431,7 +345,7 @@ export function renderLastPlan() {
     '<div class="disclose plan-prev" id="last-plan">' +
       '<button class="disclose-head" type="button" aria-expanded="false" aria-controls="last-plan-body">' +
         '<span class="dh-text">' +
-          '<span class="dh-title">Last Plan</span>' +
+          '<span class="dh-title">Last plan</span>' +
           '<span class="dh-sub">' + summary + '</span>' +
         '</span>' +
         '<span class="dh-caret" aria-hidden="true">&#x25BC;</span>' +
@@ -439,7 +353,7 @@ export function renderLastPlan() {
       '<div class="disclose-body" id="last-plan-body">' +
         '<ul class="plan-prev-list">' +
           rec.tasks.map(function (t) {
-            return '<li><span>' + titleCase(t.name || '') + '</span><span>' +
+            return '<li><span>' + esc(t.name) + '</span><span>' +
               (t.actual || 0) + 'm / ' + (t.planned || 0) + 'm</span></li>';
           }).join('') +
         '</ul>' +
@@ -488,7 +402,7 @@ export function finishDay(opts) {
     sessionExt += entry.ext;
     var same = null;
     for (var i = 0; i < rec.tasks.length; i++) {
-      if (rec.tasks[i].name === entry.name) { same = rec.tasks[i]; break; }
+      if (rec.tasks[i].name.toLowerCase() === entry.name.toLowerCase()) { same = rec.tasks[i]; break; }
     }
     if (same) {
       same.planned = (same.planned || 0) + entry.planned;
@@ -509,8 +423,8 @@ export function finishDay(opts) {
   h[date] = rec;
   LS.set('history', h);
   LS.set('session', null);
-  syncUp(); // sync to cloud after completing a day
-  syncLeaderboard(); // sync weekly score to leaderboard
+  // the score is calculated from the saved history, so upload that first
+  syncNow().then(function (ok) { if (ok) syncLeaderboard(); });
   var gain = xpForDay(rec, streakOf(h, date));
   var unlocks = checkUnlocks();
   renderRecap(rec, gain, unlocks, cancelled);
@@ -525,7 +439,7 @@ export function finishDay(opts) {
   }
   var c = dayCounts(rec);
   var line = cancelled
-    ? 'Plan cancelled. ' + human(rec.focus) + ' of focused work is saved — pick it up again when you are ready.'
+    ? 'Plan cancelled. ' + human(rec.focus) + ' of focused work is saved.'
     : 'That\'s the day. ' + human(rec.focus) + ' of focused work, ' + c.completed +
       ' of ' + c.planned + ' tasks done, plus ' + gain.total + ' XP.';
   if (unlocks.length) line += ' New badge: ' + unlocks[0].name + '.';
@@ -538,7 +452,7 @@ function renderRecap(rec, gain, unlocks, cancelled) {
   unlocks = unlocks || [];
   var c = dayCounts(rec);
   var recapTitle = $('#screen-recap .top-title');
-  if (recapTitle) recapTitle.textContent = cancelled ? 'Plan Cancelled' : 'Recap';
+  if (recapTitle) recapTitle.textContent = cancelled ? 'Plan cancelled' : 'Recap';
   $('#r-focus').textContent = human(rec.focus);
   $('#r-ext').textContent = rec.ext;
   $('#r-tasks').textContent = c.completed + '/' + c.planned;
@@ -583,10 +497,10 @@ function renderRecap(rec, gain, unlocks, cancelled) {
     var el = document.createElement('div'); el.className = 'rrow';
     el.innerHTML = '<div class="rn"></div>' +
       '<div class="rb"><span>planned ' + t.planned + 'm</span><span>actual ' + t.actual + 'm</span>' +
-      '<span>+' + t.ext + 'm</span></div>' +
+      '<span>' + extText(t.ext) + '</span></div>' +
       '<div class="bar"><span class="plan" style="width:' + (t.planned / max * 100) + '%"></span>' +
       '<span class="act" style="width:' + (Math.min(t.actual, max) / max * 100) + '%"></span></div>';
-    $('.rn', el).textContent = titleCase(t.name || '');
+    $('.rn', el).textContent = (t.name || '');
     box.appendChild(el);
   });
   $('#recap-obs').textContent = observation(rec);
@@ -631,11 +545,11 @@ function renderProgDay(body, h) {
   if (!rec) {
     var prev = Object.keys(h).sort().reverse()[0];
     if (!prev) {
-      body.appendChild(emptyEl('No days logged yet. Finish a day and it fills in — tasks, focused minutes, and your first badge.'));
+      body.appendChild(emptyEl('No days recorded yet. Finish a session to see your tasks and focused time here.'));
       return;
     }
     iso = prev; rec = h[prev];
-    body.appendChild(emptyEl('Nothing logged today yet — showing ' + prettyDate(iso) + '.'));
+    body.appendChild(emptyEl('Nothing recorded today yet. This is ' + prettyDate(iso) + '.'));
   }
   var c = dayCounts(rec);
   var s = sec(prettyDate(iso));
@@ -650,7 +564,7 @@ function renderProgDay(body, h) {
     { v: String(streakOf(h, iso)), l: 'day streak' }
   ]));
   body.appendChild(s);
-  var o = sec('Observation');
+  var o = sec('What happened');
   o.appendChild(verdictEl(observation(rec)));
   body.appendChild(o);
 }
@@ -691,7 +605,7 @@ function renderProgWeek(body, h) {
       labels.appendChild(sp);
     });
     chart.appendChild(labels);
-    chart.appendChild(emptyEl('Nothing yet this week. Even one block lights up the chart.'));
+    chart.appendChild(emptyEl('No focused time yet this week.'));
   } else {
     // SVG wave graph
     var W = 320, H = 130, PAD_X = 20, PAD_Y = 18;
@@ -812,16 +726,16 @@ function renderProgWeek(body, h) {
 
   var prevDays = lastDays(7, shiftIso(today(), -7));
   var prevFocus = prevDays.reduce(function (a, d) { return a + dayCounts(h[d]).focus; }, 0);
-  var v = sec('Verdict');
+  var v = sec('Compared with last week');
   if (focus === 0 && prevFocus === 0) {
-    v.appendChild(verdictEl('Quiet stretch. A single 25-minute block gets things moving again.'));
+    v.appendChild(verdictEl('No focused time in the last two weeks.'));
   } else {
     var diff = focus - prevFocus;
     var line = 'You focused ' + hoursText(focus) + ' across ' + active + ' day' + (active === 1 ? '' : 's') + '.';
-    if (prevFocus === 0) line += ' First tracked week — this is the bar to beat.';
+    if (prevFocus === 0) line += ' This is your first recorded week.';
     else if (diff > 4) line += ' Up ' + hoursText(diff) + ' on last week.';
-    else if (diff < -4) line += ' Down ' + hoursText(-diff) + ' on last week — pull one more block in tomorrow.';
-    else line += ' Level with last week. Steady counts.';
+    else if (diff < -4) line += ' Down ' + hoursText(-diff) + ' on last week.';
+    else line += ' About the same as last week.';
     if (bestI >= 0) line += ' Best day: ' + prettyDate(days[bestI]) + ', ' + hoursText(vals[bestI]) + '.';
     v.appendChild(verdictEl(line));
   }
@@ -846,7 +760,7 @@ function renderProgMonth(body, h) {
     { v: String(active), l: 'active days' }
   ]));
   s.appendChild(statRow([
-    { v: active ? hoursText(Math.round(focus / active)) : '—', l: 'avg / active day' },
+    { v: active ? hoursText(Math.round(focus / active)) : '0m', l: 'avg / active day' },
     { v: String(streakOf(h)), l: 'current streak' },
     { v: '+' + monthXp(h, y, m), l: 'XP this month' }
   ]));
@@ -881,7 +795,7 @@ function renderProgMonth(body, h) {
   var SW = ['#E8EAE3', 'rgba(184,227,75,.20)', 'rgba(184,227,75,.38)', 'rgba(184,227,75,.58)', '#B8E34B'];
   $$('i', lg).forEach(function (i) { i.style.background = SW[+i.dataset.l]; });
   chart.appendChild(lg);
-  if (focus === 0) chart.appendChild(emptyEl('Nothing yet this month. Each day you finish fills in the grid.'));
+  if (focus === 0) chart.appendChild(emptyEl('No focused time yet this month.'));
   cs.appendChild(chart);
   body.appendChild(cs);
 
@@ -891,18 +805,18 @@ function renderProgMonth(body, h) {
     var pIso = isoOf(new Date(py, pm, j)), pc2 = dayCounts(h[pIso]);
     pFocus += pc2.focus; if (pc2.completed > 0) pActive++;
   }
-  var v2 = sec('Versus last month');
+  var v2 = sec('Compared with last month');
   var pName = new Date(py, pm, 1).toLocaleDateString(undefined, { month: 'long' });
   if (focus === 0 && pFocus === 0) {
-    v2.appendChild(verdictEl('Fresh start. One completed day and the grid begins to fill.'));
+    v2.appendChild(verdictEl('No focused time in either month yet.'));
   } else if (pFocus === 0) {
-    v2.appendChild(verdictEl('Nothing logged in ' + pName + ', so ' + hoursText(focus) + ' across ' + active +
-      ' day' + (active === 1 ? '' : 's') + ' this month is all upside.'));
+    v2.appendChild(verdictEl(hoursText(focus) + ' across ' + active + ' day' + (active === 1 ? '' : 's') +
+      ' this month. Nothing was recorded in ' + pName + '.'));
   } else {
     var d = focus - pFocus;
-    v2.appendChild(verdictEl(hoursText(focus) + ' this month against ' + hoursText(pFocus) + ' in ' + pName +
-      ' — ' + (d >= 0 ? 'up ' + hoursText(d) : 'down ' + hoursText(-d)) + '. Active days: ' +
-      active + ' vs ' + pActive + '.'));
+    v2.appendChild(verdictEl(hoursText(focus) + ' this month, ' + hoursText(pFocus) + ' in ' + pName +
+      ' (' + (d >= 0 ? 'up ' + hoursText(d) : 'down ' + hoursText(-d)) + '). Active days: ' +
+      active + ' this month, ' + pActive + ' in ' + pName + '.'));
   }
   body.appendChild(v2);
 }
@@ -949,20 +863,21 @@ function renderRank(h) {
   // Fetch leaderboard
   fetchLeaderboard(10).then(function (lb) {
     if (!lb || !lb.me) {
-      $('.rl', card).textContent = 'Sign in to compete on the weekly leaderboard.';
+      $('.rl', card).textContent = !account() ? 'Sign in to join the weekly leaderboard.'
+        : 'The leaderboard is not available right now, or you have no score this week yet.';
       return;
     }
     var html = '';
     if (lb.total_players > 1) {
       html += '<b>#' + lb.my_rank + '</b> of ' + lb.total_players + ' players this week · ' + lb.me.xp + ' XP';
     } else {
-      html += lb.me.xp + ' XP this week · You\'re the only player so far.';
+      html += lb.me.xp + ' XP this week · You are the only player so far.';
     }
     if (lb.top && lb.top.length > 0) {
       html += '<br><br><b>Top players:</b><br>';
-      lb.top.slice(0, 5).forEach(function (r, i) {
-        var name = r.display_name || 'Anonymous';
-        html += (i + 2) + '. ' + name + ' — ' + r.xp + ' XP<br>';
+      rankPlayers(lb).slice(0, 5).forEach(function (r) {
+        var name = esc(r.display_name || 'Anonymous') + (r.isMe ? ' (you)' : '');
+        html += r.rank + '. ' + name + ': ' + Number(r.xp || 0) + ' XP<br>';
       });
     }
     $('.rl', card).innerHTML = html;
@@ -993,11 +908,11 @@ export function renderHistory() {
   var A = $('#hist-averages'); A.innerHTML = '';
   if (keys.length) {
     var g = document.createElement('div'); g.className = 'hgroup';
-    g.innerHTML = '<h3>Your Usual Pace</h3>';
+    g.innerHTML = '<h3>Your usual pace</h3>';
     keys.forEach(function (k) {
       var l = document.createElement('div'); l.className = 'hline';
       l.innerHTML = '<span></span><span>~' + avg[k].avg + ' min · ' + avg[k].n + 'x</span>';
-      $('span', l).textContent = titleCase(avg[k].name);
+      $('span', l).textContent = avg[k].name;
       g.appendChild(l);
     });
     A.appendChild(g);
@@ -1008,13 +923,13 @@ export function renderHistory() {
   dates.forEach(function (d) {
     var r = h[d], g = document.createElement('div'); g.className = 'hgroup';
     g.innerHTML = '<h3></h3><p class="hsub"></p>';
-    $('h3', g).textContent = titleCase(prettyDate(d));
-    $('.hsub', g).textContent = human(r.focus) + ' focused · +' + r.ext + 'm' +
+    $('h3', g).textContent = prettyDate(d);
+    $('.hsub', g).textContent = human(r.focus) + ' focused · ' + extText(r.ext) +
       (r.sessions > 1 ? ' · ' + r.sessions + ' sessions' : '') + (r.cancelled ? ' · cancelled' : '');
     (r.tasks || []).forEach(function (t) {
       var l = document.createElement('div'); l.className = 'hline';
       l.innerHTML = '<span></span><span>' + t.actual + 'm / ' + t.planned + 'm</span>';
-      $('span', l).textContent = titleCase(t.name);
+      $('span', l).textContent = t.name;
       g.appendChild(l);
     });
     D.appendChild(g);
@@ -1032,6 +947,10 @@ export function renderSettings() {
   var toggle = $('#btn-settings-voice');
   if (toggle) toggle.setAttribute('aria-checked', muted ? 'false' : 'true');
   var a = account();
+  var privacy = $('#settings-privacy');
+  if (privacy) privacy.textContent = a && a.email
+    ? 'Your history is saved to your account and shared between your devices.'
+    : 'Your data stays on this device.';
   var emailEl = $('#settings-account-email');
   var actionBtn = $('#btn-settings-account');
   if (a && a.email) {

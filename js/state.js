@@ -25,7 +25,7 @@ export function averages() {
   Object.keys(h).forEach(function (d) {
     (h[d].tasks || []).forEach(function (t) {
       var k = (t.name || '').trim().toLowerCase();
-      if (!k || !t.actual) return;
+      if (!k || !t.actual || t.done === false) return; // unfinished time says nothing about the full length
       acc[k] = acc[k] || { name: t.name, total: 0, n: 0 };
       acc[k].total += t.actual; acc[k].n++;
     });

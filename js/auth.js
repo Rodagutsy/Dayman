@@ -136,17 +136,17 @@ export async function changePassword(currentPw, newPw) {
   } catch (e) { return { error: e.message || 'Password update failed' }; }
 }
 
+/* Deletes the login itself. Every table refers to the login with "on delete
+   cascade", so history, scores and the profile go with it in one step. If the
+   server refuses, nothing has been deleted. (SQL: delete_own_account) */
 export async function deleteAccount() {
   var sb = getClient();
-  if (!sb || !_user) return { error: 'Not signed in' };
+  if (!sb || !_user) return { error: 'You are not signed in' };
+  var failed = 'Your account could not be deleted. Nothing was removed. Try again later.';
   try {
-    var uid = _user.id;
-    // Delete server-side data (RLS policies allow this)
-    await sb.from('user_data').delete().eq('user_id', uid);
-    await sb.from('profiles').delete().eq('id', uid);
-    // Note: auth.users deletion requires a server-side Edge Function.
-    // The auth account (email + password hash) remains until a server endpoint removes it.
-    await signOut();
-    return { ok: true, note: 'Server data deleted. Email account remains — contact support to fully delete.' };
-  } catch (e) { return { error: e.message || 'Delete failed' }; }
+    var res = await sb.rpc('delete_own_account');
+    if (res.error) return { error: failed };
+  } catch (e) { return { error: failed }; }
+  await signOut();
+  return { ok: true };
 }

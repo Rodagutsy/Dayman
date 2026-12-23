@@ -31,7 +31,7 @@ export function xpForDay(rec, streakDays) {
   return { total: minXp + blockXp + streakXp, parts: parts };
 }
 
-function isDone(t) {
+export function isDone(t) {
   if (typeof t.done === 'boolean') return t.done;
   return (t.actual || 0) > 0;
 }

@@ -23,21 +23,32 @@ function storedName() {
   return (p && p.name) ? String(p.name) : null;
 }
 
-// Best effort mirror to Supabase so the leaderboard shows the same name.
-function pushToServer(name) {
-  var u = currentUser();
-  if (!u || !name) return;
+// Mirror to Supabase so the leaderboard shows the same name. A rename stays
+// marked as pending until the server has it, so an offline rename is not lost.
+async function pushToServer(name) {
+  var u = currentUser(), sb = getClient();
+  if (!u || !sb || !name) return;
   try {
-    var sb = getClient();
-    if (sb) {
-      var q = sb.from('profiles').upsert({ id: u.id, display_name: name });
-      if (q && q.then) q.then(function () {}).catch(function () {});
-    }
-  } catch (e) {}
-  try { updateProfile({ display_name: name }); } catch (e) {}
+    var res = await sb.from('profiles').upsert({ id: u.id, display_name: name });
+    if (res.error) return;
+    var p = LS.get('profile', null);
+    if (p && p.name === name && p.pending) { delete p.pending; LS.set('profile', p); }
+    await updateProfile({ display_name: name });
+  } catch (e) { /* offline: stays pending */ }
 }
 
-/* Give every signed-in user a name, and guests "Guest". Call after initAuth. */
+/* The name saved on the account: '' when it has none, null when unreachable. */
+async function serverName(u) {
+  try {
+    var res = await getClient().from('profiles').select('display_name').eq('id', u.id).maybeSingle();
+    if (res.error) return null;
+    return (res.data && res.data.display_name) || '';
+  } catch (e) { return null; }
+}
+
+/* Give every signed-in user a name, and guests "Guest". Call after initAuth and
+   after syncing. The account's saved name wins; a name is only generated for an
+   account that really has none. */
 export async function ensureIdentity() {
   var u = currentUser();
   if (!u) {
@@ -45,10 +56,21 @@ export async function ensureIdentity() {
     return _name;
   }
   var p = LS.get('profile', null) || {};
-  if (!p.name) {
-    p.name = generateName();
-    LS.set('profile', p);
+  var saved = (p.name && p.pending) ? '' : await serverName(u);
+  if (saved === null) {
+    // Server unreachable: show what we have, but save and send nothing.
+    _name = p.name || GUEST_NAME;
+    return _name;
   }
+  if (saved) {
+    p.name = saved;
+    LS.set('profile', p);
+    _name = saved;
+    return _name;
+  }
+  if (!p.name) p.name = generateName();
+  p.pending = true;
+  LS.set('profile', p);
   _name = p.name;
   pushToServer(_name);
   return _name;
@@ -71,6 +93,7 @@ export function setDisplayName(name) {
   if (!v) return false;
   var p = LS.get('profile', null) || {};
   p.name = v;
+  if (currentUser()) p.pending = true;
   LS.set('profile', p);
   _name = v;
   pushToServer(v);

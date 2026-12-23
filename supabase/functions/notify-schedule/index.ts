@@ -35,6 +35,17 @@ serve(async (req) => {
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")
     );
 
+    // Verify JWT matches the claimed userId
+    const authHeader = req.headers.get("authorization") || "";
+    const token = authHeader.replace("Bearer ", "");
+    const { data: { user }, error: authErr } = await supabase.auth.getUser(token);
+    if (authErr || !user || user.id !== userId) {
+      return new Response(JSON.stringify({ error: "Unauthorized" }), {
+        status: 401,
+        headers: { ...corsHeaders(origin), "Content-Type": "application/json" },
+      });
+    }
+
     if (action === "cancel") {
       await supabase.from("active_sessions").delete().eq("user_id", userId);
       return new Response(JSON.stringify({ ok: true }), {

@@ -47,7 +47,7 @@
 
     <div class="body">
       <!-- greeting below -->
-      <h1 class="plan-greeting"><span class="greeting" id="greeting">Good Morning</span> <span class="greeting-wave">&#x1F44B;</span></h1>
+      <h1 class="plan-greeting"><span class="greeting" id="greeting">Good morning</span> <span class="greeting-wave">&#x1F44B;</span></h1>
 
       <!-- Wizard Card 1: Tasks (always visible) -->
       <div class="wizard-card">
@@ -70,7 +70,7 @@
 
       <!-- Wizard Card 2: Time (reveals after tasks) -->
       <div class="wizard-card reveal" id="reveal-time">
-        <h2 class="label">How Long Do You Have Today?</h2>
+        <h2 class="label">How long do you have today?</h2>
         <div class="time-chips" id="time-chips"></div>
         <div class="time-slider-row">
           <input type="range" id="budget-slider" min="15" max="1440" step="5" value="180">
@@ -80,7 +80,7 @@
 
       <!-- Wizard Card 3: Technique (reveals after time) -->
       <div class="wizard-card reveal" id="reveal-tech">
-        <h2 class="label">How Do You Want To Work?</h2>
+        <h2 class="label">How do you want to work?</h2>
         <div class="tech-list" id="tech-list"></div>
         <div class="custom-row hidden" id="tech-custom">
           <input type="number" id="tech-focus" inputmode="numeric" min="5" max="180" step="5" value="30">
@@ -100,7 +100,7 @@
   <section class="screen hidden" id="screen-schedule" data-screen="schedule">
     <header class="top">
       <button class="link" id="btn-back-plan">Back</button>
-      <div class="top-title">Your Day</div>
+      <div class="top-title">Your day</div>
       <button class="link danger" id="btn-cancel-plan-top">Cancel</button>
     </header>
     <div class="body">
@@ -130,16 +130,16 @@
       </div>
     </div>
     <footer class="dock">
-      <button class="btn primary" id="btn-start">Start Day</button>
+      <button class="btn primary" id="btn-start">Start day</button>
     </footer>
   </section>
 
   <!-- ============ SESSION ============ -->
   <section class="screen hidden session" id="screen-session" data-screen="session">
     <header class="top">
-      <button class="link" id="btn-quit">End Day</button>
+      <button class="link" id="btn-quit">End day</button>
       <div class="top-title compact" id="block-count">Block 1 of 6</div>
-      <button class="link" id="btn-mute" aria-pressed="false">Voice On</button>
+      <button class="link" id="btn-mute" aria-pressed="false">Voice on</button>
     </header>
     <div class="body center">
       <p class="kicker" id="block-kind">Focus</p>
@@ -157,12 +157,13 @@
         <p class="dq" id="decision-q">Time's up. Are you done?</p>
         <div class="auto hidden" id="dec-auto">
           <div class="auto-track"><div class="auto-fill" id="dec-auto-fill"></div></div>
-          <p class="auto-text" id="dec-auto-text">Done in 30s</p>
+          <p class="auto-text" id="dec-auto-text">Moving on in 30s</p>
         </div>
         <div class="dgrid">
-          <button class="btn primary" data-dec="done">Done</button>
-          <button class="btn" data-dec="5">+5 min</button>
+          <button class="btn primary" id="dec-main" data-dec="done">Finished</button>
+          <button class="btn" id="dec-alt" data-dec="5">+5 min</button>
         </div>
+        <button class="dcustom-toggle" id="dec-quiet" data-dec="block">Move on, not finished</button>
         <button class="dcustom-toggle" id="btn-dec-custom-toggle">More options</button>
         <div class="dcustom" id="dcustom">
           <button class="mic sm" id="btn-mic-dec" aria-label="Answer with your voice">
@@ -181,11 +182,11 @@
       <div class="session-grid" id="session-dock">
         <button class="btn" id="btn-pause">Pause</button>
         <button class="btn adv" id="btn-skip">Skip</button>
-        <button class="btn adv" id="btn-more">More Time</button>
+        <button class="btn adv" id="btn-more">More time</button>
         <button class="btn primary" id="btn-done">Done</button>
       </div>
       <div class="dock-center">
-        <button class="link sm danger" id="btn-cancel-plan" type="button">Cancel This Plan</button>
+        <button class="link sm danger" id="btn-cancel-plan" type="button">Cancel this plan</button>
       </div>
     </footer>
   </section>
@@ -194,7 +195,7 @@
   <section class="screen hidden" id="screen-recap" data-screen="recap">
     <header class="top">
       <div class="top-title">Recap</div>
-      <button class="link" id="btn-recap-home">New Day</button>
+      <button class="link" id="btn-recap-home">New day</button>
     </header>
     <div class="body">
       <div class="stat-row">
@@ -215,8 +216,8 @@
       <div class="obs" id="recap-obs"></div>
     </div>
     <footer class="dock dual">
-      <button class="btn" id="btn-recap-again">Plan Again</button>
-      <button class="btn primary" id="btn-recap-done">Done For Today</button>
+      <button class="btn" id="btn-recap-again">Plan again</button>
+      <button class="btn primary" id="btn-recap-done">Done for today</button>
     </footer>
   </section>
 
@@ -276,7 +277,7 @@
       <div class="settings-card">
         <div class="settings-row">
           <div class="settings-info">
-            <span class="settings-label">Voice Coach</span>
+            <span class="settings-label">Voice coach</span>
             <span class="settings-desc">Speak timing cues and decisions aloud</span>
           </div>
           <button class="toggle" id="btn-settings-voice" role="switch" aria-checked="true">
@@ -306,7 +307,7 @@
         </div>
       </div>
 
-      <p class="settings-footer">Dayman v1.0 &middot; Your data stays on this device</p>
+      <p class="settings-footer">Dayman v1.0 &middot; <span id="settings-privacy">Your data stays on this device.</span></p>
     </div>
   </section>
 
@@ -314,13 +315,13 @@
   <section class="screen hidden" id="screen-signin" data-screen="signin">
     <header class="top">
       <button class="link" id="si-back">Back</button>
-      <div class="top-title">Sign In</div>
+      <div class="top-title">Sign in</div>
       <span>&nbsp;</span>
     </header>
     <div class="body onboarding-body">
       <div class="onb-tabs">
-        <button class="si-tab is-on" id="si-tab-signup" data-tab="signup">Sign Up</button>
-        <button class="si-tab" id="si-tab-login" data-tab="login">Log In</button>
+        <button class="si-tab is-on" id="si-tab-signup" data-tab="signup">Sign up</button>
+        <button class="si-tab" id="si-tab-login" data-tab="login">Log in</button>
       </div>
 
       <div class="onb-form" id="si-form-signup">
@@ -329,7 +330,7 @@
         <label class="label" for="si-signup-pw">Password</label>
         <input type="password" id="si-signup-pw" autocomplete="new-password" placeholder="At least 6 characters">
         <p class="onb-err hidden" id="si-signup-err"></p>
-        <button class="btn primary" id="si-signup-go">Create Account</button>
+        <button class="btn primary" id="si-signup-go">Create account</button>
       </div>
 
       <div class="onb-form hidden" id="si-form-login">
@@ -338,7 +339,7 @@
         <label class="label" for="si-login-pw">Password</label>
         <input type="password" id="si-login-pw" autocomplete="current-password" placeholder="Your password">
         <p class="onb-err hidden" id="si-login-err"></p>
-        <button class="btn primary" id="si-login-go">Log In</button>
+        <button class="btn primary" id="si-login-go">Log in</button>
       </div>
     </div>
   </section>
@@ -357,8 +358,8 @@
       </div>
 
       <div class="onb-tabs">
-        <button class="onb-tab is-on" id="onb-tab-signup" data-tab="signup">Sign Up</button>
-        <button class="onb-tab" id="onb-tab-login" data-tab="login">Log In</button>
+        <button class="onb-tab is-on" id="onb-tab-signup" data-tab="signup">Sign up</button>
+        <button class="onb-tab" id="onb-tab-login" data-tab="login">Log in</button>
       </div>
 
       <div class="onb-form" id="onb-form-signup">
@@ -367,7 +368,7 @@
         <label class="label" for="onb-signup-pw">Password</label>
         <input type="password" id="onb-signup-pw" autocomplete="new-password" placeholder="At least 6 characters">
         <p class="onb-err hidden" id="onb-signup-err"></p>
-        <button class="btn primary" id="onb-signup-go">Create Account</button>
+        <button class="btn primary" id="onb-signup-go">Create account</button>
       </div>
 
       <div class="onb-form hidden" id="onb-form-login">
@@ -376,7 +377,7 @@
         <label class="label" for="onb-login-pw">Password</label>
         <input type="password" id="onb-login-pw" autocomplete="current-password" placeholder="Your password">
         <p class="onb-err hidden" id="onb-login-err"></p>
-        <button class="btn primary" id="onb-login-go">Log In</button>
+        <button class="btn primary" id="onb-login-go">Log in</button>
       </div>
 
       <div class="onb-divider"><span>or</span></div>
@@ -393,15 +394,9 @@
     </header>
     <div class="body welcome-body">
       <div class="welcome-trophy" aria-hidden="true">&#x1F389;</div>
-      <h1 class="welcome-title">Congratulations, Your Account Has Been Created</h1>
-      <p class="welcome-name" id="welcome-name">User</p>
-      <p class="welcome-sub">Your username is ready to go. You can <strong>change it any time in the Settings panel</strong> &mdash; it is the only thing you need to touch.</p>
-      <p class="welcome-sub" id="welcome-mail-line"></p>
-      <div class="welcome-count" id="welcome-count">Taking you home in 5s</div>
-      <div class="welcome-actions">
-        <button class="btn" id="welcome-skip" type="button">Go Now</button>
-        <button class="btn primary" id="welcome-plan" type="button">Plan My Day</button>
-      </div>
+      <h1 class="welcome-title">Your account is ready</h1>
+      <p class="welcome-sub">You are signed in as <strong id="welcome-name">User</strong>. You can change this name in Settings.</p>
+      <button class="btn primary" id="welcome-plan" type="button">Plan my day</button>
     </div>
   </section>
 
@@ -447,14 +442,14 @@
           <button class="settings-action" id="btn-profile-change-pw">Change</button>
         </div>
         <div class="pw-form hidden" id="profile-pw-form">
-          <label class="label" for="pw-current">Current Password</label>
+          <label class="label" for="pw-current">Current password</label>
           <input type="password" id="pw-current" autocomplete="current-password" placeholder="Your current password">
-          <label class="label" for="pw-new">New Password</label>
+          <label class="label" for="pw-new">New password</label>
           <input type="password" id="pw-new" autocomplete="new-password" placeholder="At least 6 characters">
-          <label class="label" for="pw-confirm">Confirm New Password</label>
+          <label class="label" for="pw-confirm">Confirm new password</label>
           <input type="password" id="pw-confirm" autocomplete="new-password" placeholder="Type it again">
           <p class="onb-err hidden" id="pw-err"></p>
-          <button class="btn primary" id="btn-pw-save">Update Password</button>
+          <button class="btn primary" id="btn-pw-save">Update password</button>
           <p class="pw-hint">You stay signed in on this device after updating.</p>
         </div>
       </div>
@@ -534,5 +529,5 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js" integrity="sha384-2zrRDgDHSYB/GN3nFW3fsZXoxEhKIr3N2h63Tc6DEOB9JJdFIu8xMJT2Cph/gBil" crossorigin="anonymous"></script>
 <!-- config is a plain script; if missing (404) the app just runs in guest mode -->
 <script src="js/supabase-config.js"></script>
-<script type="module" src="js/app.js?v=10"></script></body>
+<script type="module" src="js/app.js?v=17"></script></body>
 </html>

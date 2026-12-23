@@ -20,10 +20,15 @@ export function askNotify() {
   } catch (e) {}
 }
 
-export function notify(title, body) {
+/* Shows a system notification when the person is not looking at Dayman. Phones
+   only allow this through the service worker, so that route comes first. */
+export async function notify(title, body) {
   try {
-    if ('Notification' in window && Notification.permission === 'granted') {
-      new Notification(title, { body: body, icon: 'icons/icon-192.png', tag: 'dayspeak' });
-    }
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    if (document.visibilityState === 'visible' && document.hasFocus()) return;
+    var options = { body: body, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: 'dayman', renotify: true };
+    var reg = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : null;
+    if (reg && reg.showNotification) await reg.showNotification(title, options);
+    else new Notification(title, options);
   } catch (e) {}
 }

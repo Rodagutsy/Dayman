@@ -8,7 +8,8 @@ import { xpForDay, totalXp, levelOf, streakOf, earnedBadges, shiftIso } from './
 import {
   startSession, saveSession, tick, curBlock, creditFocus, advance,
   moreTimeNow, remaining, renderSession, decide, showDecision,
-  cancelAuto, autoSecsLeft, blockEnded, togglePause, markBlockDone, rebaseClock
+  cancelAuto, autoSecsLeft, blockEnded, togglePause, markBlockDone, rebaseClock,
+  startTick, hasMoreBlocks, decideFromReply
 } from './session.js';
 import {
   show, refreshHints, buildTasksFromInput, allocate, renderSchedule,
@@ -22,13 +23,11 @@ import {
   initAuth, signUp, signIn, signOut, currentUser, isConfigured,
   deleteAccount, changePassword, resendConfirmation
 } from './auth.js';
-import { syncUp, syncDown, exportData } from './sync.js';
+import { syncNow, exportData } from './sync.js';
+import { syncLeaderboard } from './leaderboard.js';
 import { displayName, avatarInitial, setDisplayName, onIdentityChange, ensureIdentity, resetIdentity } from './identity.js';
-import { titleCase } from './utils.js';
 
 // ---- plan init ----
-var timeInteracted = false;
-
 function getGreeting() {
   var h = new Date().getHours();
   if (h < 12) return 'Good morning';
@@ -41,13 +40,22 @@ function formatSliderTime(min) {
   return h + 'h ' + (m < 10 ? '0' : '') + m + 'm';
 }
 
+// The task box grows with its text, up to just under half the screen.
+function growTasks() {
+  var el = $('#tasks-input');
+  if (!el.offsetParent) return; // not on screen yet
+  el.style.height = 'auto';
+  el.style.height = Math.min(el.scrollHeight + 4, Math.round(window.innerHeight * 0.45)) + 'px';
+}
+
 function checkReveal() {
   var hasTasks = ($('#tasks-input').value || '').trim().length > 0;
   var revealTime = $('#reveal-time');
   var revealTech = $('#reveal-tech');
+  growTasks();
   var btn = $('#btn-map');
   if (revealTime) revealTime.classList.toggle('show', hasTasks);
-  if (revealTech) revealTech.classList.toggle('show', hasTasks && timeInteracted);
+  if (revealTech) revealTech.classList.toggle('show', hasTasks);
   if (btn) {
     btn.classList.toggle('cta-ready', hasTasks);
     btn.classList.toggle('cta-dim', !hasTasks);
@@ -74,7 +82,6 @@ function initTimeChips() {
     chip.textContent = p.label;
     chip.addEventListener('click', function () {
       selectTime(p.min);
-      timeInteracted = true;
       checkReveal();
     });
     container.appendChild(chip);
@@ -89,7 +96,6 @@ function initTimeChips() {
       updateTimeDisplay(min);
       highlightTimeChip(min);
       saveDraft();
-      timeInteracted = true;
       checkReveal();
     });
   }
@@ -117,15 +123,32 @@ function highlightTimeChip(min) {
 }
 
 function saveDraft() {
-  LS.set('draft', { plan: { budget: plan.budget, tech: plan.tech }, tech: plan.tech });
+  LS.set('draft', {
+    plan: { budget: plan.budget, tech: plan.tech, customFocus: plan.customFocus, customBreak: plan.customBreak },
+    tech: plan.tech
+  });
 }
+
+// Custom timings are part of the draft, so they survive a refresh.
+['#tech-focus', '#tech-break'].forEach(function (sel) {
+  $(sel).addEventListener('input', function () {
+    var v = parseInt(this.value, 10);
+    if (isNaN(v)) return;
+    if (sel === '#tech-focus') plan.customFocus = v; else plan.customBreak = v;
+    saveDraft();
+  });
+});
 
 // ---- technique list (flat cards) ----
 var TECHS = [
-  { id: 'pomodoro', name: 'Pomodoro', friendly: 'Quick sprints', icon: '\uD83D\uDFE2', desc: '25 min focus / 5 min break \u00b7 15 after 4' },
-  { id: '5217', name: '52 / 17', friendly: 'Deep focus', icon: '\uD83D\uDFE0', desc: '52 min focus / 17 min break' },
-  { id: 'deep', name: 'Deep Blocks', friendly: 'Steady blocks', icon: '\uD83D\uDD35', desc: '50 min focus / 10 min break' },
-  { id: 'custom', name: 'Custom', friendly: 'Your own rhythm', icon: '\u2699\uFE0F', desc: 'Set your own focus and break' }
+  { id: 'pomodoro', name: 'Pomodoro', desc: '25 minutes of focus, 5 minute breaks, 15 after every fourth',
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/></svg>' },
+  { id: '5217', name: '52/17', desc: '52 minutes of focus, 17 minute breaks',
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12M6 21h12M7 3c0 5 10 6 10 9s-10 4-10 9M17 3c0 5-10 6-10 9s10 4 10 9"/></svg>' },
+  { id: 'deep', name: 'Deep blocks', desc: '50 minutes of focus, 10 minute breaks',
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="6" rx="1.5"/><rect x="4" y="14" width="16" height="6" rx="1.5"/></svg>' },
+  { id: 'custom', name: 'Custom', desc: 'Choose your own focus and break lengths',
+    icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>' }
 ];
 
 function initTechList() {
@@ -139,7 +162,7 @@ function initTechList() {
     card.innerHTML =
       '<div class="tc-icon">' + t.icon + '</div>' +
       '<div class="tc-body">' +
-        '<span class="tc-name">' + t.friendly + ' \u2014 ' + t.name + '</span>' +
+        '<span class="tc-name">' + t.name + '</span>' +
         '<span class="tc-desc">' + t.desc + '</span>' +
       '</div>';
     card.addEventListener('click', function () { selectTech(t.id); });
@@ -176,7 +199,11 @@ function initPlan() {
   if (d && d.plan) {
     plan.budget = d.plan.budget || 180;
     plan.tech = d.plan.tech || d.tech || 'pomodoro';
+    if (typeof d.plan.customFocus === 'number') plan.customFocus = d.plan.customFocus;
+    if (typeof d.plan.customBreak === 'number') plan.customBreak = d.plan.customBreak;
   }
+  $('#tech-focus').value = plan.customFocus;
+  $('#tech-break').value = plan.customBreak;
   $('#tasks-input').value = LS.get('lastInput', '');
   // greeting
   var greetEl = $('#greeting');
@@ -189,7 +216,6 @@ function initPlan() {
     this.classList.toggle('show-streak');
   });
   // time chips
-  timeInteracted = false;
   initTimeChips();
   // tech list
   initTechList();
@@ -205,6 +231,7 @@ function goPlan() {
   renderLevelBadge();
   renderLastPlan();
   paintIdentity();
+  growTasks();
 }
 
 // ---- plan: mic (inline) ----
@@ -245,6 +272,7 @@ $('#btn-mic-plan').addEventListener('click', function () {
 
 $('#tasks-input').addEventListener('input', function () {
   LS.set('lastInput', this.value);
+  growTasks();
   clearTimeout(this._t); var self = this;
   this._t = setTimeout(function () { refreshHints(); checkReveal(); }, 350);
 });
@@ -356,15 +384,10 @@ $('#btn-done').addEventListener('click', function () {
   if (!session) return;
   var b = curBlock();
   creditFocus();
-  if (b && b.type === 'focus') {
-    // Done closes THIS block only — the rest of the plan still runs.
-    markBlockDone();
-    var left = (session.taskBlocksTotal[b.taskId] || 1) - (session.taskBlocksDone[b.taskId] || 0);
-    speak(session.done[b.taskId]
-      ? titleCase(b.name) + ' done. All its blocks are done. Nice.'
-      : titleCase(b.name) + ' block done. ' + left + ' to go.', { interrupt: true });
-  }
-  advance();
+  if (!b || b.type !== 'focus') { advance(); return; }
+  // Only ask when "Done" is unclear: the task still has blocks in the plan.
+  if (hasMoreBlocks()) { showDecision(); speak($('#decision-q').textContent, { interrupt: true }); }
+  else decide('done');
 });
 $('#btn-mute').addEventListener('click', function () {
   var m = !getMuted(); setMuted(m);
@@ -393,7 +416,7 @@ $('#btn-cancel-plan').addEventListener('click', function () {
 $$('#decision [data-dec]').forEach(function (b) {
   b.addEventListener('click', function () {
     var v = b.dataset.dec;
-    decide(v === 'done' ? 'done' : 'extend', parseInt(v, 10));
+    if (/^\d+$/.test(v)) decide('extend', parseInt(v, 10)); else decide(v);
   });
 });
 $('#dec-add').addEventListener('click', function () {
@@ -419,13 +442,13 @@ $('#btn-mic-dec').addEventListener('click', function () {
     onFinal: function (f) {
       $('#dec-live').textContent = f;
       var r = parseReply(f);
-      if (!r) { $('#dec-live').textContent = '\u201c' + f + '\u201d \u2014 didn\u2019t catch that. Try \u201cdone\u201d or \u201cten more minutes\u201d.'; return; }
-      if (r.kind === 'done') decide('done'); else decide('extend', r.min);
+      if (!r) { $('#dec-live').textContent = '\u201c' + f + '\u201d was not understood. Try \u201cfinished\u201d or \u201cten more minutes\u201d.'; return; }
+      decideFromReply(r);
     },
     onState: function (s) {
       if (s === 'listening') { btn.classList.add('on'); $('#dec-live').textContent = 'Listening\u2026'; }
-      else if (s === 'unavailable') { $('#dec-live').textContent = 'Voice not supported \u2014 use the buttons.'; }
-      else if (s.indexOf('error') === 0) { $('#dec-live').textContent = 'Mic issue \u2014 use the buttons.'; btn.classList.remove('on'); decRecLocal = null; }
+      else if (s === 'unavailable') { $('#dec-live').textContent = 'Voice is not supported here. Use the buttons.'; }
+      else if (s.indexOf('error') === 0) { $('#dec-live').textContent = 'The microphone is not working. Use the buttons.'; btn.classList.remove('on'); decRecLocal = null; }
       else if (s === 'ended') { btn.classList.remove('on'); decRecLocal = null; }
     }
   });
@@ -450,6 +473,8 @@ $('#btn-recap-again').addEventListener('click', function () {
   var dates = Object.keys(h).sort();
   var rec = dates.length ? h[dates[dates.length - 1]] : null;
   var names = rec && rec.tasks ? rec.tasks.map(function (t) { return t.name; }) : [];
+  // bring back the tasks that did not fit into the last plan
+  LS.get('postponed', []).forEach(function (n) { if (names.indexOf(n) < 0) names.push(n); });
   if (names.length) {
     var input = $('#tasks-input');
     if (input) { input.value = names.join(', '); LS.set('lastInput', input.value); }
@@ -499,12 +524,14 @@ function wireAuthForm(prefix, onSuccess) {
     this.disabled = false; this.textContent = 'Create account';
     if (res.error) { errEl.textContent = res.error; errEl.classList.remove('hidden'); return; }
     if (res.needsConfirm) {
-      // No session yet: Supabase emails a confirmation link first.
+      // No session yet: Supabase emails a confirmation link first. Remember the
+      // sign-up, so the welcome page appears at the first login after it.
+      LS.set('newAccount', (res.email || email).toLowerCase());
       showConfirmNotice(prefix, res.email || email);
       return;
     }
+    await syncNow();
     await ensureIdentity();
-    await syncUp();
     onSuccess('signup', email);
   });
   // login
@@ -524,8 +551,8 @@ function wireAuthForm(prefix, onSuccess) {
     if (pwInput) pwInput.disabled = false;
     this.disabled = false; this.textContent = 'Log in';
     if (res.error) { errEl.textContent = res.error; errEl.classList.remove('hidden'); return; }
+    await syncNow();
     await ensureIdentity();
-    await syncDown();
     onSuccess('login', email);
   });
 }
@@ -535,7 +562,7 @@ function showConfirmNotice(prefix, email) {
   var errEl = $('#' + prefix + 'signup-err');
   if (!errEl) return;
   errEl.classList.remove('hidden');
-  errEl.innerHTML = 'Almost there — check <strong>' + (email || 'your inbox') + '</strong> for the confirmation link, ' +
+  errEl.innerHTML = 'Check <strong>' + (email || 'your inbox') + '</strong> for the confirmation link, ' +
     'then log in. <button type="button" class="linkbtn" id="' + prefix + 'resend">Resend email</button>';
   var btn = document.getElementById(prefix + 'resend');
   if (!btn) return;
@@ -560,20 +587,13 @@ function resetAuthForms(prefix) {
   if (e2) e2.classList.add('hidden');
 }
 
-function finishOnboarding(celebrate, email) {
+function finishOnboarding(celebrate) {
   LS.set('onboarded', true);
-  if (celebrate) { celebrateWelcome(email); } else { goPlan(); }
+  if (celebrate) { celebrateWelcome(); } else { goPlan(); }
 }
 
-/* New account: congrats page with fanfare, then straight into the planner. */
-var _welcomeTimer = null;
-var _welcomeLeft = 5;
-var _welcomeShowing = false;
-
+/* New account: one welcome page, then the planner. */
 function leaveWelcome() {
-  if (_welcomeTimer) { clearInterval(_welcomeTimer); _welcomeTimer = null; }
-  _welcomeShowing = false;
-  _welcomeLeft = 5;
   hideScanlines();
   goPlan();
 }
@@ -588,38 +608,18 @@ function hasWelcomed() {
   return LS.get(welcomedKey(), false);
 }
 
-function celebrateWelcome(email) {
-  var screen = $('#screen-welcome');
+function celebrateWelcome() {
   LS.set(welcomedKey(), true);
-  if (_welcomeShowing) return; // already on screen
-  if (screen) {
-    paintIdentity();
-    _welcomeShowing = true;
-    _welcomeLeft = 5;
-    show('welcome');
-    burst(160);
-    fanfare8bit();
-    var mail = $('#welcome-mail-line');
-    if (mail) {
-      mail.textContent = email
-        ? 'Confirm ' + email + ' from the email we sent, then log back in to sync.'
-        : '';
-    }
-    speak('Welcome to Dayman, ' + displayName() + '. Your username is ready — change it any time in settings.', { interrupt: true });
-  }
-  if (_welcomeTimer) clearInterval(_welcomeTimer);
-  _welcomeTimer = setInterval(function () {
-    _welcomeLeft--;
-    var el = $('#welcome-count');
-    if (_welcomeLeft <= 0) { leaveWelcome(); return; }
-    if (el) el.textContent = 'Taking you home in ' + _welcomeLeft + 's';
-  }, 1000);
+  LS.set('newAccount', null);
+  paintIdentity();
+  show('welcome');
+  burst(160);
+  fanfare8bit();
+  speak('Welcome to Dayman, ' + displayName() + '.', { interrupt: true });
 }
-$('#welcome-skip').addEventListener('click', leaveWelcome);
 $('#welcome-plan').addEventListener('click', function () {
-  var input = $('#tasks-input');
-  if (input) input.focus();
   leaveWelcome();
+  $('#tasks-input').focus();
 });
 
 // ---- onboarding (first boot) ----
@@ -633,8 +633,8 @@ function initOnboarding() {
   if (_onbWired) { openOnboarding(); return; }
   _onbWired = true;
   wireAuthForm('onb-', function (how, email) {
-    if (how === 'signup') finishOnboarding(true, email);
-    else { LS.set('onboarded', true); firstLogin(how, email); }
+    if (how === 'signup') finishOnboarding(true);
+    else { LS.set('onboarded', true); afterLogin(how, email, goPlan); }
   });
   $('#onb-guest').addEventListener('click', function () { finishOnboarding(false); });
   openOnboarding();
@@ -651,20 +651,19 @@ function initSignin() {
   if (_siWired) return;
   _siWired = true;
   wireAuthForm('si-', function (how, email) {
-    firstLogin(how, email);
+    afterLogin(how, email, function () { renderSettings(); show('settings'); });
   });
   $('#si-back').addEventListener('click', function () {
     renderSettings(); show('settings');
   });
 }
 
-/* A first-ever sign-in still gets the congratulations page — that is the moment
-   a confirmed email becomes a real account. Later visits go straight in. */
-function firstLogin(how, email) {
+/* Only a new account sees the welcome page: right after signing up, or at the
+   first login after confirming the email. Everyone else goes straight in. */
+function afterLogin(how, email, next) {
   paintIdentity();
-  if (!hasWelcomed()) { celebrateWelcome(email); return; }
-  if (how === 'login') { renderSettings(); show('settings'); return; }
-  goPlan();
+  var isNew = how === 'signup' || LS.get('newAccount', null) === String(email).toLowerCase();
+  if (isNew && !hasWelcomed()) celebrateWelcome(); else next();
 }
 
 // ---- profile ----
@@ -676,9 +675,22 @@ function initProfile() {
   $('#profile-name').textContent = name;
   $('#profile-email').textContent = u ? u.email : (a ? a.email : 'Guest mode');
   $('#profile-email-desc').textContent = u ? u.email : 'No account linked';
+  $('#profile-name-input').value = name;
+  // The password form always starts closed and empty.
+  $('#profile-pw-form').classList.add('hidden');
+  $('#btn-profile-change-pw').textContent = 'Change';
+  $('#pw-err').classList.add('hidden');
+  ['#pw-current', '#pw-new', '#pw-confirm'].forEach(function (sel) { $(sel).value = ''; });
+  wireProfile();
+}
+
+// Buttons are connected once; the page itself is refreshed on every visit.
+var _profileWired = false;
+function wireProfile() {
+  if (_profileWired) return;
+  _profileWired = true;
   var nameInput = $('#profile-name-input');
   if (nameInput) {
-    nameInput.value = name;
     nameInput.addEventListener('change', function () {
       var v = this.value.trim();
       if (!v) { this.value = displayName(); return; }
@@ -694,7 +706,7 @@ function initProfile() {
   var pwBtn = $('#btn-pw-save');
   if (pwBtn) {
     pwBtn.addEventListener('click', async function () {
-      if (!u) { toast('Log in to change your password'); return; }
+      if (!currentUser()) { toast('Log in to change your password'); return; }
       var cur = $('#pw-current').value || '';
       var nw = $('#pw-new').value || '';
       var cf = $('#pw-confirm').value || '';
@@ -705,7 +717,7 @@ function initProfile() {
       if (nw !== cf) { err.textContent = 'The new passwords do not match.'; err.classList.remove('hidden'); return; }
       this.disabled = true; this.textContent = 'Saving...';
       var res = await changePassword(cur, nw);
-      this.disabled = false; this.textContent = 'Change Password';
+      this.disabled = false; this.textContent = 'Update password';
       if (res.error) { err.textContent = res.error; err.classList.remove('hidden'); return; }
       $('#pw-current').value = ''; $('#pw-new').value = ''; $('#pw-confirm').value = '';
       toast('Password updated');
@@ -728,7 +740,7 @@ function initProfile() {
   // sign out
   $('#btn-profile-logout').addEventListener('click', async function () {
     if (!confirm('Sign out? Your data stays on this device.')) return;
-    await syncUp();
+    await syncNow();
     await signOut();
     resetIdentity();
     toast('Signed out');
@@ -737,13 +749,13 @@ function initProfile() {
   });
   // delete
   $('#btn-profile-delete').addEventListener('click', async function () {
-    if (!confirm('Delete your account and all server data? This cannot be undone.')) return;
-    if (!confirm('Really delete everything?')) return;
+    if (!confirm('Delete your account? Your login, history and leaderboard scores are removed for good.')) return;
+    if (!confirm('Are you sure? This cannot be undone.')) return;
     var res = await deleteAccount();
-    if (res.error) { toast('Delete failed: ' + res.error); return; }
+    if (res.error) { toast(res.error); return; }
     clearAppData();
     resetIdentity();
-    toast('Server data deleted. Email account remains — contact support to fully remove.');
+    toast('Your account was deleted');
     goPlan();
   });
 }
@@ -762,7 +774,7 @@ onIdentityChange(function () {
 ['pointerdown', 'keydown'].forEach(function (ev) {
   document.addEventListener(ev, function () {
     var session = getSession();
-    if (session && session.awaiting && session.autoUntil) cancelAuto('auto-advance cancelled — your call');
+    if (session && session.awaiting && session.autoUntil) cancelAuto('Waiting for your answer');
   }, true);
 });
 
@@ -791,13 +803,18 @@ onIdentityChange(function () {
   async function afterSplash() {
     initPlan();
     await initAuth().catch(function () {});
+    if (currentUser()) {
+      if (await syncNow()) syncLeaderboard(); // days finished offline count too
+      renderLevelBadge();
+      renderLastPlan();
+    }
     await ensureIdentity();
     if (!onboarded) {
       initOnboarding();
     } else {
-      if (currentUser()) { await syncDown().catch(function () {}); }
       paintIdentity();
       show('plan');
+      growTasks();
     }
   }
 

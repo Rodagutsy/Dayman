@@ -51,6 +51,7 @@ create index if not exists idx_weekly_scores_week on weekly_scores (week_start, 
 alter table profiles enable row level security;
 alter table user_data enable row level security;
 alter table push_subscriptions enable row level security;
+alter table active_sessions enable row level security;
 alter table weekly_scores enable row level security;
 
 -- Profiles: drop old policies, then recreate
@@ -119,6 +120,10 @@ create policy "Users can delete own push subscription"
   on push_subscriptions for delete
   using (auth.uid() = user_id);
 
+-- Active sessions: no client policies on purpose. The app never reads or writes
+-- this table directly; only the Edge Function (service_role) does, and that key
+-- is not limited by RLS. With RLS on and no policy, everyone else is refused.
+
 -- Weekly scores: authenticated users can read all scores (public leaderboard)
 -- No INSERT/UPDATE/DELETE policies — only the Edge Function (service_role) writes
 drop policy if exists "Authenticated can read weekly scores" on weekly_scores;
@@ -140,3 +145,20 @@ $$ language plpgsql security definer;
 create or replace trigger on_auth_user_created
   after insert on auth.users
   for each row execute function handle_new_user();
+
+-- 6. Let a signed-in user delete their own login. Every table above refers to
+-- auth.users with "on delete cascade", so all of their data goes with it.
+create or replace function public.delete_own_account()
+returns void
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  if auth.uid() is null then
+    raise exception 'Not signed in';
+  end if;
+  delete from auth.users where id = auth.uid();
+end;
+$$;
+
+revoke execute on function public.delete_own_account() from public, anon;
+grant execute on function public.delete_own_account() to authenticated;

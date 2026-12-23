@@ -5,9 +5,9 @@ import { LS, now } from './utils.js';
 export var speechLog = [];
 
 var voice = null, voiceReady = false, audioUnlocked = false;
-var _muted = LS.get('muted', false);
-export function getMuted() { return _muted; }
-export function setMuted(v) { _muted = v; LS.set('muted', v); }
+// The saved setting is the only source, so every switch takes effect at once.
+export function getMuted() { return !!LS.get('muted', false); }
+export function setMuted(v) { LS.set('muted', !!v); }
 
 function pickVoice() {
   if (!window.speechSynthesis) return;
@@ -31,7 +31,7 @@ export function speak(text, opts) {
   opts = opts || {};
   speechLog.push({ t: now(), text: text });
   if (speechLog.length > 200) speechLog.shift();
-  if (_muted || !window.speechSynthesis) return;
+  if (getMuted() || !window.speechSynthesis) return;
   try {
     if (opts.interrupt) speechSynthesis.cancel();
     var u = new SpeechSynthesisUtterance(text);
@@ -67,28 +67,29 @@ export function listen(o) {
   rec.onstart = function () { o.onState && o.onState('listening'); };
   rec.onerror = function (e) { o.onState && o.onState('error:' + (e.error || '')); };
   rec.onend = function () { o.onState && o.onState('ended'); };
-  var lastIdx = 0;
+  var taken = {};   // result indexes whose final text was already used
   var _prevFin = '';
   rec.onresult = function (e) {
-    var fin = '', part = '';
-    for (var i = lastIdx; i < e.results.length; i++) {
+    var out = [], part = '';
+    for (var i = 0; i < e.results.length; i++) {
       var r = e.results[i];
-      if (r.isFinal) fin += r[0].transcript;
-      else part = r[0].transcript;
-    }
-    lastIdx = e.results.length;
-    if (part) o.onPartial && o.onPartial(part);
-    if (fin) {
-      var full = fin.trim();
+      // The same result arrives first as live text and later as final text, so
+      // only mark it as used once it is final.
+      if (!r.isFinal) { part += r[0].transcript; continue; }
+      if (taken[i]) continue;
+      taken[i] = true;
+      var full = r[0].transcript.trim(), prev = _prevFin;
+      if (!full) continue;
+      _prevFin = full;
       // Mobile overlap detection: speech API produces progressive finals
-      // ("I want" → "I want to" → "I want to design"). Only emit the new portion.
-      var prev = _prevFin.trim();
-      if (prev && full.indexOf(prev) === 0) {
+      // ("I want", "I want to", "I want to design"). Only emit the new portion.
+      if (prev && (full === prev || full.indexOf(prev + ' ') === 0)) {
         full = full.substring(prev.length).trim();
       }
-      _prevFin = fin;
-      if (full) o.onFinal && o.onFinal(full);
+      if (full) out.push(full);
     }
+    if (part) o.onPartial && o.onPartial(part.trim());
+    if (out.length) o.onFinal && o.onFinal(out.join(' '));
   };
   try { rec.start(); } catch (e) { o.onState && o.onState('error:start'); }
   return rec;

@@ -63,13 +63,9 @@ export function prettyDate(iso) {
 
 export function uid() { return Math.random().toString(36).slice(2, 9); }
 
-// Capitalises the first letter of every word. The rest of each word is left
-// exactly as typed, so intentional casing survives (SEO, API, iPhone, eBay).
-export function titleCase(text) {
-  if (!text) return '';
-  return String(text).replace(/(^|[\s\-–—(/])([^\s\-–—/)]+)/g, function (m, pre, w) {
-    return pre + w.charAt(0).toUpperCase() + w.slice(1);
-  });
+// Makes text safe to place inside HTML.
+export function esc(text) {
+  return String(text == null ? '' : text).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; });
 }
 
 var toastT;
