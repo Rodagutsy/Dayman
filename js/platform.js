@@ -14,9 +14,9 @@ export function releaseWakeLock() {
   if (wakeLock) { try { wakeLock.release(); } catch (e) {} wakeLock = null; }
 }
 
-export function askNotify() {
+export async function askNotify() {
   try {
-    if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+    if ('Notification' in window && Notification.permission === 'default') await Notification.requestPermission();
   } catch (e) {}
 }
 

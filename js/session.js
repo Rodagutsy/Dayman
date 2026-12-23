@@ -7,6 +7,7 @@ import { parseReply } from './parsing.js';
 import { askNotify, requestWakeLock, releaseWakeLock, notify } from './platform.js';
 import { tick as tickSfx, breakStart, chime } from './audio.js';
 import { showScanlines, hideScanlines } from './confetti.js';
+import { saveAlerts, alertsActive } from './notify.js';
 
 // Late-binding to avoid circular imports with screens.js
 var _finishDayFn = null;
@@ -81,7 +82,7 @@ export function renderSession() {
   paint();
 }
 
-function enterBlock(first) {
+function enterBlock() {
   var session = getSession();
   var b = curBlock();
   if (!b) { _finishDayFn && _finishDayFn({ cancelled: true }); return; }
@@ -101,6 +102,7 @@ function enterBlock(first) {
       : 'Break. ' + b.min + ' minutes. Stand up and look away from the screen.', { interrupt: true });
   }
   saveSession();
+  planAlerts();
 }
 
 // Pause/resume keep the focus clock honest: paused time is never credited.
@@ -117,18 +119,7 @@ export function togglePause() {
   }
   renderSession();
   saveSession();
-}
-
-/* Paused/resumed time is not focus time, and neither is time the app spent
-   closed: this rebases a block's clock to now, keeping the focus before that. */
-export function rebaseClock() {
-  var b = curBlock();
-  var session = getSession();
-  if (!b || b.type !== 'focus' || !b.runStart) return; // paused or already ended
-  // Work done before the app closed still counts, up to the last time it was seen.
-  var worked = (b.runMs || 0) + Math.max(0, (session.seenAt || 0) - b.runStart);
-  b.runMs = Math.max(b.bankedMs || 0, Math.min(worked, b.min * 60000));
-  b.runStart = now();
+  planAlerts();
 }
 
 export function startSession() {
@@ -169,9 +160,9 @@ export function startSession() {
   setSession(session);
   _showFn && _showFn('session');
   showScanlines();
-  askNotify();
+  askNotify().then(planAlerts); // the alerts need the answer first
   requestWakeLock();
-  enterBlock(true);
+  enterBlock();
   startTick(tick);
   saveSession();
 }
@@ -218,6 +209,8 @@ function autoTick() {
     var b = curBlock();
     session.autoUntil = 0;
     document.querySelector('#dec-auto').classList.add('hidden');
+    if (session.left) noteAway(session, b);
+    if (!document.querySelector('#away').classList.contains('hidden')) showAway(session);
     // No answer never means finished.
     speak(b && !hasMoreBlocks() ? 'Moving on. ' + b.name + ' is recorded as not finished.' : 'Moving on.', { interrupt: true });
     toast('Moving on');
@@ -227,8 +220,9 @@ function autoTick() {
 
 export function tick() {
   var session = getSession();
-  if (session && session.awaiting) { autoTick(); return; }
-  if (!session || session.awaiting) { if (session && !session.awaiting) paint(); return; }
+  if (!session || session.ended) return;
+  if (behind(session)) { returnToPlan(); return; }
+  if (session.awaiting) { autoTick(); return; }
   var b = curBlock(); if (!b) return;
   if (now() - (session.seenAt || 0) >= 5000) saveSession();
   if (session.paused) { paint(); return; }
@@ -251,7 +245,7 @@ export function blockEnded() {
   creditFocus();
   if (b.type === 'focus') { b.runMs = b.bankedMs; b.runStart = null; } // the clock stops with the block
   chime();
-  notify(b.type === 'focus' ? 'Time\'s up: ' + b.name : 'Break over', b.type === 'focus' ? 'Is it finished?' : 'Back to it.');
+  if (!alertsActive()) notify(b.type === 'focus' ? 'Time\'s up: ' + b.name : 'Break over', b.type === 'focus' ? 'Is it finished?' : 'Back to it.');
   if (b.type === 'focus') {
     session.awaiting = true;
     showDecision();
@@ -334,7 +328,12 @@ export function prune() {
 export function advance() {
   var session = getSession();
   session.idx++;
-  if (session.idx >= session.blocks.length) { if (_finishDayFn) _finishDayFn(); return; }
+  if (session.idx >= session.blocks.length) {
+    // Ended while nobody was looking: ask what was finished before the recap.
+    if (session.left && session.moved) { session.ended = true; saveSession(); planAlerts(); return; }
+    if (_finishDayFn) _finishDayFn();
+    return;
+  }
   enterBlock();
 }
 
@@ -419,6 +418,7 @@ export function decide(kind, min, auto) {
     speak(add + ' more minutes on ' + b.name + '.', { interrupt: true });
   }
   saveSession();
+  planAlerts();
 }
 
 // A spoken answer. "No" or "not yet" means carry on with the plan when the task
@@ -440,26 +440,189 @@ export function moreTimeNow() {
   speak('Five more minutes added.', { interrupt: true });
   toast('+5 minutes');
   saveSession();
+  planAlerts();
 }
 
-// Closing or refreshing the page: remember the time worked up to this moment.
-window.addEventListener('pagehide', saveSession);
+// ================================================ running while you are away
+/* The plan keeps going when the app is hidden, closed or asleep. Everything is
+   based on the clock, so on return the missed blocks are played through exactly
+   as they would have run: block, 30 seconds for an answer, break, next block. */
 
-// ---- visibilitychange (moved here to break Platform <-> Session cycle) ----
-document.addEventListener('visibilitychange', function () {
-  if (document.visibilityState !== 'visible') return;
-  var session = getSession();
-  if (!session || document.body.dataset.screen !== 'session') return;
-  requestWakeLock();
-  var r = remaining();
-  if (r <= 0 && !session.awaiting) {
-    var late = Math.round(-r / 60000);
-    var b = curBlock();
-    blockEnded();
-    if (b && b.type === 'focus' && late >= 1) {
-      speak('Welcome back. Time ran out on ' + b.name + ' about ' + late + ' minute' + (late === 1 ? '' : 's') + ' ago.');
-    }
-  } else {
-    renderSession();
+// Alerts for the rest of the plan, in the same rhythm.
+export function upcomingAlerts(session) {
+  if (!session || session.finished || session.ended || session.paused) return [];
+  var out = [], blocks = session.blocks, i = session.idx, t;
+  function add(at) {
+    var b = blocks[i], next = blocks[i + 1];
+    out.push({
+      at: at,
+      title: b.type === 'focus' ? 'Time is up: ' + b.name : 'Break is over',
+      body: !next ? 'That was the last block. Open Dayman to finish your day.'
+        : next.type === 'break' ? 'Next: ' + next.min + ' minute break.' : 'Next: ' + next.name + ', ' + next.min + ' minutes.'
+    });
   }
+  function gap() { return blocks[i].type === 'focus' ? AUTO_MS : 0; }
+  if (!blocks[i]) return out;
+  if (session.awaiting) {
+    if (!session.autoUntil) return out; // waiting for an answer
+    t = session.autoUntil;
+  } else { add(session.endAt); t = session.endAt + gap(); }
+  for (i++; i < blocks.length && out.length < 90; i++) {
+    t += blocks[i].min * 60000;
+    add(t);
+    t += gap();
+  }
+  return out.filter(function (a) { return a.at > now(); });
+}
+
+var _alertTimer = null;
+export function planAlerts() {
+  clearTimeout(_alertTimer);
+  _alertTimer = setTimeout(function () { saveAlerts(upcomingAlerts(getSession())); }, 400);
+}
+
+// The session as it was at a given moment, so the person can go back to it.
+function snapshot(session, at) {
+  var c = JSON.parse(JSON.stringify(session)), b = c.blocks[c.idx];
+  c.leftAt = at;
+  c.remainAt = Math.max(0, c.endAt - at);
+  if (b && b.type === 'focus' && b.runStart) {
+    b.runMs = Math.min((b.runMs || 0) + Math.max(0, at - b.runStart), b.min * 60000);
+    b.runStart = null;
+  }
+  return c;
+}
+
+function leavePlan() {
+  var session = getSession();
+  if (!session || session.finished || session.ended) return;
+  if (!session.left) session.left = snapshot(session, now());
+  // A question left open would hold up the plan, so start its countdown again.
+  if (session.awaiting && !session.autoUntil) { session.autoUntil = now() + AUTO_MS; planAlerts(); }
+  saveSession();
+}
+
+// A block closed without an answer: remember what to ask about on return.
+function noteAway(session, b) {
+  session.moved = true;
+  session.asks = session.asks || [];
+  if (!hasMoreBlocks() && session.asks.indexOf(b.taskId) < 0) session.asks.push(b.taskId);
+}
+
+// The app slept through the end of something (a busy hidden tab is not that).
+function behind(session) {
+  if (session.paused) return false;
+  return now() > (session.awaiting ? (session.autoUntil || Infinity) : session.endAt) + 90000;
+}
+
+function catchUp(session) {
+  while (!session.paused && !session.ended) {
+    var b = curBlock(), t;
+    if (session.awaiting) {
+      if (!session.autoUntil || now() < session.autoUntil) return;
+      t = session.autoUntil;
+      markBlockDone();
+      noteAway(session, b);
+    } else {
+      if (now() < session.endAt) return;
+      t = session.endAt;
+      if (b.type === 'focus') {
+        creditFocus();
+        b.runMs = b.bankedMs; b.runStart = null;
+        session.awaiting = true; session.autoUntil = t + AUTO_MS;
+        continue;
+      }
+    }
+    session.awaiting = false; session.autoUntil = 0;
+    session.idx++;
+    b = curBlock();
+    if (!b) { session.ended = true; return; }
+    session.endAt = t + b.min * 60000;
+    session.spoke = {};
+    b.runStart = t; b.runMs = 0; b.bankedMs = 0;
+  }
+}
+
+// Coming back to the app: play through what was missed, then show where it is.
+export function returnToPlan() {
+  var session = getSession();
+  if (!session || session.finished) return;
+  if (!session.left) session.left = snapshot(session, session.seenAt || now());
+  catchUp(session);
+  if (!session.ended) {
+    var until = session.autoUntil;
+    hideDecision();
+    renderSession();
+    if (session.awaiting) {
+      showDecision();
+      session.autoUntil = until;
+      if (until) { document.querySelector('#dec-auto').classList.remove('hidden'); paintAuto(); }
+    }
+  }
+  if (session.moved) showAway(session);
+  else if (document.visibilityState === 'visible') session.left = null; // nothing was missed
+  saveSession();
+  planAlerts();
+}
+
+function showAway(session) {
+  var ran = Math.round(((session.focusMs || 0) - (session.left.focusMs || 0)) / 60000);
+  var asks = session.asks || [];
+  document.querySelector('#away-text').textContent = 'Your plan kept running, with ' + human(Math.max(0, ran)) + ' of focus time.' +
+    (asks.length ? ' Tick what you finished.' : '');
+  var list = document.querySelector('#away-list');
+  var ticked = Array.prototype.map.call(list.querySelectorAll('input:checked'), function (x) { return x.value; });
+  list.innerHTML = '';
+  asks.forEach(function (id) {
+    var row = document.createElement('label'), box = document.createElement('input'), name = document.createElement('span');
+    box.type = 'checkbox'; box.value = id; box.checked = ticked.indexOf(id) >= 0; name.textContent = session.names[id];
+    row.appendChild(box); row.appendChild(name); list.appendChild(row);
+  });
+  document.querySelector('#away-save').textContent = asks.length ? 'Save' : 'Continue';
+  document.querySelector('#away').classList.remove('hidden');
+}
+
+function closeAway(session) {
+  document.querySelector('#away').classList.add('hidden');
+  session.left = null; session.moved = false; session.asks = [];
+}
+
+// Save: the time counts, and the ticked tasks are finished.
+document.querySelector('#away-save').addEventListener('click', function () {
+  var session = getSession();
+  if (!session) return;
+  Array.prototype.forEach.call(document.querySelectorAll('#away-list input:checked'), function (box) {
+    if ((session.actualMs[box.value] || 0) >= 60000) session.done[box.value] = true;
+  });
+  closeAway(session);
+  if (session.ended) { if (_finishDayFn) _finishDayFn(); return; }
+  saveSession();
+});
+
+// Not working: nothing is counted, and the plan continues from where it was left.
+document.querySelector('#away-back').addEventListener('click', function () {
+  var session = getSession();
+  if (!session || !session.left) return;
+  var back = session.left, b = back.blocks[back.idx];
+  closeAway(session);
+  if (back.awaiting) back.autoUntil = 0;
+  else if (!back.paused) {
+    back.endAt = now() + back.remainAt;
+    b.runStart = now();
+  }
+  setSession(back);
+  hideDecision();
+  renderSession();
+  if (back.awaiting) { showDecision(); startAuto(); }
+  saveSession();
+  planAlerts();
+});
+
+window.addEventListener('pagehide', leavePlan);
+
+document.addEventListener('visibilitychange', function () {
+  if (document.visibilityState !== 'visible') { leavePlan(); return; }
+  if (!getSession() || document.body.dataset.screen !== 'session') return;
+  requestWakeLock();
+  returnToPlan();
 });

@@ -189,6 +189,18 @@
         <button class="link sm danger" id="btn-cancel-plan" type="button">Cancel this plan</button>
       </div>
     </footer>
+  
+    <!-- shown on return when the plan moved on without an answer -->
+    <div class="away hidden" id="away" role="dialog" aria-modal="true" aria-labelledby="away-title">
+      <div class="away-card">
+        <h2 id="away-title">While you were away</h2>
+        <p id="away-text"></p>
+        <div id="away-list"></div>
+        <button class="btn primary" id="away-save" type="button">Save</button>
+        <button class="btn" id="away-back" type="button">I was not working</button>
+        <p class="away-note">This takes you back to where you left off.</p>
+      </div>
+    </div>
   </section>
 
   <!-- ============ RECAP ============ -->
@@ -235,6 +247,7 @@
         <button class="seg-btn" data-tab="month" role="tab" aria-selected="false">Month</button>
       </div>
       <div id="prog-body"></div>
+      <button class="link wide" id="btn-full-history">See full history</button>
     </div>
   </section>
 
@@ -249,7 +262,6 @@
       <h2 class="label">Badges</h2>
       <div class="badges" id="badge-grid"></div>
       <div class="rank" id="rank-card"></div>
-      <button class="link wide" id="btn-full-history">Full history and pace</button>
     </div>
   </section>
 
@@ -529,5 +541,5 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js" integrity="sha384-2zrRDgDHSYB/GN3nFW3fsZXoxEhKIr3N2h63Tc6DEOB9JJdFIu8xMJT2Cph/gBil" crossorigin="anonymous"></script>
 <!-- config is a plain script; if missing (404) the app just runs in guest mode -->
 <script src="js/supabase-config.js"></script>
-<script type="module" src="js/app.js?v=17"></script></body>
+<script type="module" src="js/app.js?v=18"></script></body>
 </html>

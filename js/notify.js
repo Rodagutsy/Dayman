@@ -1,79 +1,85 @@
-/* Dayman — Push notifications: permission, subscribe, schedule. */
+/* Dayman: alerts that arrive while the app is closed or the phone is locked.
+   The running plan's upcoming alerts are saved on the server, which sends them
+   at the right moment (supabase/functions/send-alerts). Needs an account and
+   permission to notify; without them the app still alerts while it is open. */
 
-import { getClient, isConfigured } from './supabase.js';
+import { getClient } from './supabase.js';
 import { currentUser } from './auth.js';
+import { now } from './utils.js';
 
-var VAPID_PUBLIC_KEY = 'BOPH5zU7ffkq6uZri22YGcV0gNzznVIfX_lP6xT3GVwpkBwY868GjecGLBhlYRscv3LTHUlV6M2PbTO7k4whBXE';
+var _key;            // the server's public key, once known
+var _savedFor = null; // the account and device address already registered
+var _active = false; // true while the server holds this plan's alerts
 
-function urlBase64ToUint8Array(base64String) {
-  var padding = '='.repeat((4 - base64String.length % 4) % 4);
-  var base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
-  var raw = atob(base64);
-  var arr = new Uint8Array(raw.length);
-  for (var i = 0; i < raw.length; i++) arr[i] = raw.charCodeAt(i);
-  return arr;
+function toBytes(base64) {
+  var raw = atob((base64 + '==='.slice((base64.length + 3) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(raw, function (c) { return c.charCodeAt(0); });
 }
 
-export function isPushSupported() {
-  return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+function supported() {
+  return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window &&
+    Notification.permission === 'granted';
 }
 
-export async function getPermission() {
-  if (!isPushSupported()) return 'unsupported';
-  if (Notification.permission === 'granted') return 'granted';
-  if (Notification.permission === 'denied') return 'denied';
-  return await Notification.requestPermission();
+function sameKey(sub, key) {
+  var used = sub.options && sub.options.applicationServerKey;
+  if (!used) return true; // the browser does not say
+  used = new Uint8Array(used);
+  return used.length === key.length && used.every(function (v, i) { return v === key[i]; });
 }
 
-export async function subscribePush() {
-  if (!isPushSupported()) return null;
-  var perm = await getPermission();
-  if (perm !== 'granted') return null;
+// Registers this device for the signed-in account. The latest device wins, so
+// alerts go to the one the plan was started on.
+async function register(sb, user) {
+  if (!_key) {
+    var res = await sb.rpc('push_public_key');
+    if (res.error || !res.data) return false; // the server side is not set up
+    _key = res.data;
+  }
+  var reg = await navigator.serviceWorker.getRegistration();
+  if (!reg) return false;
+  var key = toBytes(_key), sub = await reg.pushManager.getSubscription();
+  if (sub && !sameKey(sub, key)) { await sub.unsubscribe(); sub = null; }
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  var json = sub.toJSON(), mark = user.id + ' ' + json.endpoint;
+  if (_savedFor === mark) return true;
+  var up = await sb.from('push_subscriptions').upsert({
+    user_id: user.id, endpoint: json.endpoint, keys: json.keys, updated_at: new Date().toISOString()
+  }, { onConflict: 'user_id' });
+  if (up.error) return false;
+  _savedFor = mark;
+  return true;
+}
+
+// alerts: [{ at, title, body }]. An empty list cancels what was saved.
+export async function saveAlerts(alerts) {
+  var sb = getClient(), user = currentUser();
+  if (!sb || !user) { _active = false; return; }
   try {
-    var reg = await navigator.serviceWorker.ready;
-    var sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
-    });
-    return sub;
-  } catch (e) { return null; }
+    if (alerts.length) {
+      if (!supported() || !(await register(sb, user))) { _active = false; return; }
+    } else if (!_active) return;
+    var res = await sb.rpc('save_alerts', { p_alerts: alerts.map(function (a) {
+      return { 'in': Math.max(0, Math.round(a.at - now())), title: a.title, body: a.body };
+    }) });
+    _active = !res.error && alerts.length > 0;
+  } catch (e) { _active = false; }
 }
 
-export async function saveSubscription(sub) {
-  var sb = getClient();
-  var user = currentUser();
-  if (!sb || !user || !sub) return;
-  var json = sub.toJSON();
+// While the server sends the alerts, the app does not send its own as well.
+export function alertsActive() { return _active && navigator.onLine !== false; }
+
+// Signing out: this device must not receive the account's alerts any more.
+export async function stopAlerts() {
+  var sb = getClient(), user = currentUser();
   try {
-    await sb.from('push_subscriptions').upsert({
-      user_id: user.id,
-      endpoint: json.endpoint,
-      keys: json.keys,
-      updated_at: new Date().toISOString()
-    }, { onConflict: 'user_id' });
-  } catch (e) { /* silent */ }
-}
-
-export async function removeSubscription() {
-  var sb = getClient();
-  var user = currentUser();
-  if (!sb || !user) return;
-  try {
-    await sb.from('push_subscriptions').delete().eq('user_id', user.id);
-  } catch (e) { /* silent */ }
-}
-
-export async function ensureSubscription() {
-  var sub = await subscribePush();
-  if (sub) await saveSubscription(sub);
-  return sub;
-}
-
-export async function cancelSubscription() {
-  try {
-    var reg = await navigator.serviceWorker.ready;
-    var sub = await reg.pushManager.getSubscription();
+    if (sb && user) {
+      await sb.rpc('save_alerts', { p_alerts: [] });
+      await sb.from('push_subscriptions').delete().eq('user_id', user.id);
+    }
+    var reg = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : null;
+    var sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
     if (sub) await sub.unsubscribe();
-  } catch (e) { /* silent */ }
-  await removeSubscription();
+  } catch (e) {}
+  _savedFor = null; _active = false;
 }

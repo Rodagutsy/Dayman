@@ -120,9 +120,9 @@ create policy "Users can delete own push subscription"
   on push_subscriptions for delete
   using (auth.uid() = user_id);
 
--- Active sessions: no client policies on purpose. The app never reads or writes
--- this table directly; only the Edge Function (service_role) does, and that key
--- is not limited by RLS. With RLS on and no policy, everyone else is refused.
+-- Active sessions: no client policies on purpose. The app only reaches this
+-- table through save_alerts() (see supabase/notifications.sql). With RLS on and
+-- no policy, direct access is refused.
 
 -- Weekly scores: authenticated users can read all scores (public leaderboard)
 -- No INSERT/UPDATE/DELETE policies — only the Edge Function (service_role) writes

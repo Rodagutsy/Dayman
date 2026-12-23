@@ -1,5 +1,5 @@
 /* Dayman service worker — cache the shell, serve offline. */
-var CACHE = 'dayman-v17';
+var CACHE = 'dayman-v18';
 var SHELL = [
   './',
   './index.html',
@@ -75,13 +75,17 @@ self.addEventListener('push', function (e) {
   var data = { title: 'Dayman', body: '' };
   try { data = e.data ? e.data.json() : data; } catch (err) {}
   e.waitUntil(
-    self.registration.showNotification(data.title, {
-      body: data.body,
-      icon: './icons/icon-192.png',
-      badge: './icons/icon-192.png',
-      tag: data.tag || 'dayman',
-      renotify: true,
-      data: data.data || {}
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
+      // Dayman is open in front of the person, and says it itself.
+      if (list.some(function (c) { return c.visibilityState === 'visible' && c.focused; })) return;
+      return self.registration.showNotification(data.title, {
+        body: data.body,
+        icon: './icons/icon-192.png',
+        badge: './icons/icon-192.png',
+        tag: data.tag || 'dayman',
+        renotify: true,
+        data: data.data || {}
+      });
     })
   );
 });

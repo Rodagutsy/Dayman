@@ -8,13 +8,13 @@ import { xpForDay, totalXp, levelOf, streakOf, earnedBadges, shiftIso } from './
 import {
   startSession, saveSession, tick, curBlock, creditFocus, advance,
   moreTimeNow, remaining, renderSession, decide, showDecision,
-  cancelAuto, autoSecsLeft, blockEnded, togglePause, markBlockDone, rebaseClock,
-  startTick, hasMoreBlocks, decideFromReply
+  cancelAuto, autoSecsLeft, blockEnded, togglePause, markBlockDone,
+  startTick, hasMoreBlocks, decideFromReply, returnToPlan, planAlerts, upcomingAlerts
 } from './session.js';
 import {
   show, refreshHints, buildTasksFromInput, allocate, renderSchedule,
   renderProgress, renderLevelBadge, account, renderHistory,
-  renderRewards, renderSettings, renderLastPlan, shuffleTasks, cancelPlan
+  renderRewards, renderSettings, finishDay, renderLastPlan, shuffleTasks, cancelPlan
 } from './screens.js';
 import { chime, tick as tickSfx, fanfare8bit, levelUp, breakStart, allDone } from './audio.js';
 import { burst, xpFloat, levelUpFlash, showScanlines, hideScanlines } from './confetti.js';
@@ -25,6 +25,7 @@ import {
 } from './auth.js';
 import { syncNow, exportData } from './sync.js';
 import { syncLeaderboard } from './leaderboard.js';
+import { stopAlerts } from './notify.js';
 import { displayName, avatarInitial, setDisplayName, onIdentityChange, ensureIdentity, resetIdentity } from './identity.js';
 
 // ---- plan init ----
@@ -328,7 +329,7 @@ $$('#prog-seg .seg-btn').forEach(function (b) {
   });
 });
 $('#btn-full-history').addEventListener('click', function () { renderHistory(); show('history'); });
-$('#btn-hist-back').addEventListener('click', function () { renderRewards(); show('rewards'); });
+$('#btn-hist-back').addEventListener('click', function () { renderProgress(); show('progress'); });
 
 // ---- bottom nav ----
 $('#bottom-nav').addEventListener('click', function (e) {
@@ -741,6 +742,7 @@ function wireProfile() {
   $('#btn-profile-logout').addEventListener('click', async function () {
     if (!confirm('Sign out? Your data stays on this device.')) return;
     await syncNow();
+    await stopAlerts();
     await signOut();
     resetIdentity();
     toast('Signed out');
@@ -778,21 +780,17 @@ onIdentityChange(function () {
   }, true);
 });
 
-// ---- resume interrupted session ----
+// ---- resume a running session ----
 (function resume() {
   var s = LS.get('session', null);
   if (!s || !s.blocks || !s.blocks.length || s.finished ||
-      s.date !== today() || s.idx >= s.blocks.length) { LS.set('session', null); return; }
+      (s.idx >= s.blocks.length && !s.ended)) { LS.set('session', null); return; }
   setSession(s);
   show('session');
-  // Time with the app closed is not focus time: rebase before anything reads it.
-  rebaseClock();
-  renderSession();
+  // Paused on an earlier day: save what was worked and close it.
+  if (s.paused && s.date !== today()) { finishDay({ cancelled: true }); return; }
   startTick(tick);
-  var r = remaining();
-  if (r <= 0 && !s.awaiting) blockEnded();
-  else if (s.awaiting) { showDecision(); }
-  speak('Picking up where you left off.', { interrupt: true });
+  returnToPlan();
 })();
 
 // ---- splash → boot ----
@@ -822,7 +820,13 @@ onIdentityChange(function () {
     var splashEl = document.getElementById('splash');
     if (splashEl) splashEl.style.display = 'none';
     initPlan();
-    ensureIdentity();
+    // The account is needed for alerts and for saving the day at the end.
+    initAuth().catch(function () {}).then(async function () {
+      if (currentUser() && await syncNow()) syncLeaderboard();
+      await ensureIdentity();
+      paintIdentity();
+      planAlerts();
+    });
   } else {
     runSplash(function () {
       afterSplash();
@@ -868,6 +872,7 @@ window.__ds = {
   streak: function () { return streakOf(); },
   badges: function () { return earnedBadges(); },
   history: history,
+  alerts: function () { return upcomingAlerts(getSession()).map(function (a) { return [Math.round((a.at - now()) / 1000), a.title, a.body]; }); },
   account: account,
   refresh: function () { renderLevelBadge(); renderLastPlan(); paintIdentity(); },
   displayName: function () { return displayName(); },

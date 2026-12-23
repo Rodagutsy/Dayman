@@ -11,7 +11,7 @@ import {
   totalXp, levelOf, lastDays, shiftIso, dateOf, isoOf,
   earnedBadges, BADGES, localStanding, streakAtRisk
 } from './gamification.js';
-import { stopTick, setFinishDayFn, setBuildBlocksFn, setShowFn } from './session.js';
+import { stopTick, planAlerts, setFinishDayFn, setBuildBlocksFn, setShowFn } from './session.js';
 import { hideScanlines, burst, levelUpFlash } from './confetti.js';
 import { allDone, fanfare8bit, levelUp } from './audio.js';
 import { syncNow } from './sync.js';
@@ -371,6 +371,7 @@ export function finishDay(opts) {
   var cancelled = !!(opts && opts.cancelled);
   session.finished = true;
   stopTick();
+  planAlerts(); // clears the alerts that were still to come
   releaseWakeLock();
   session.done = session.done || {};
 
