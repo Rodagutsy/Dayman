@@ -20,6 +20,14 @@ export async function askNotify() {
   } catch (e) {}
 }
 
+// Why alerts cannot be shown: 'off' (not asked or dismissed), 'blocked',
+// 'unsupported', or '' when everything is fine.
+export function alertProblem() {
+  if (!('Notification' in window)) return 'unsupported';
+  if (Notification.permission === 'granted') return '';
+  return Notification.permission === 'denied' ? 'blocked' : 'off';
+}
+
 /* Shows a system notification when the person is not looking at Dayman. Phones
    only allow this through the service worker, so that route comes first. */
 export async function notify(title, body) {

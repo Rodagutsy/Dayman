@@ -4,10 +4,11 @@ import { LS, now, today, toast, mmss, human } from './utils.js';
 import { plan, getSession, setSession, getDecRec, setDecRec } from './state.js';
 import { speak, getMuted } from './speech.js';
 import { parseReply } from './parsing.js';
-import { askNotify, requestWakeLock, releaseWakeLock, notify } from './platform.js';
+import { askNotify, requestWakeLock, releaseWakeLock, notify, alertProblem } from './platform.js';
 import { tick as tickSfx, breakStart, chime } from './audio.js';
 import { showScanlines, hideScanlines } from './confetti.js';
 import { saveAlerts, alertsActive } from './notify.js';
+import { saveStudy } from './groups.js';
 
 // Late-binding to avoid circular imports with screens.js
 var _finishDayFn = null;
@@ -79,8 +80,19 @@ export function renderSession() {
   document.querySelector('#btn-pause').textContent = session.paused ? 'Resume' : 'Pause';
   document.querySelector('#btn-mute').textContent = getMuted() ? 'Voice off' : 'Voice on';
   document.querySelector('#btn-mute').setAttribute('aria-pressed', getMuted() ? 'true' : 'false');
+  paintAlertNote();
   paint();
 }
+
+// Says so when alerts cannot arrive, instead of letting the person find out.
+function paintAlertNote() {
+  var note = document.querySelector('#alert-note'), problem = alertProblem();
+  note.classList.toggle('hidden', problem !== 'off'); // only when one tap can fix it
+  note.textContent = 'Turn on alerts';
+}
+document.querySelector('#alert-note').addEventListener('click', function () {
+  if (alertProblem() === 'off') askNotify().then(function () { planAlerts(); paintAlertNote(); });
+});
 
 function enterBlock() {
   var session = getSession();
@@ -160,7 +172,7 @@ export function startSession() {
   setSession(session);
   _showFn && _showFn('session');
   showScanlines();
-  askNotify().then(planAlerts); // the alerts need the answer first
+  askNotify().then(function () { planAlerts(); paintAlertNote(); }); // the alerts need the answer first
   requestWakeLock();
   enterBlock();
   startTick(tick);
@@ -343,28 +355,33 @@ export function advance() {
    - the last block ran out: finished, a bit longer, or leave it unfinished */
 function renderDecision() {
   var session = getSession(), b = curBlock();
-  var more = hasMoreBlocks(), exts = session.ext[b.taskId] || 0;
+  var more = hasMoreBlocks();
   var q, main, alt, quiet;
   if (!session.awaiting) {
     q = 'Is ' + b.name + ' finished?';
     main = ['done', 'Yes, finished']; alt = ['block', 'Not yet']; quiet = ['keep', 'Keep working'];
   } else if (more) {
-    q = 'This block is over. Is ' + b.name + ' finished?';
+    q = 'Is ' + b.name + ' finished?';
     main = ['block', 'Not yet']; alt = ['done', 'Yes, finished']; quiet = ['5', 'Add 5 minutes'];
   } else {
-    q = (exts >= 2 ? 'You have added time to ' + b.name + ' ' + exts + ' times.' : 'Time is up on ' + b.name + '.') + ' Is it finished?';
-    main = ['done', 'Finished']; alt = ['5', '+5 min']; quiet = ['block', 'Move on, not finished'];
+    q = 'Is ' + b.name + ' finished?';
+    main = ['done', 'Yes, finished']; alt = ['block', 'Not yet']; quiet = ['5', 'Add 5 minutes'];
   }
   document.querySelector('#decision-q').textContent = q;
   [['#dec-main', main], ['#dec-alt', alt], ['#dec-quiet', quiet]].forEach(function (x) {
     var el = document.querySelector(x[0]);
     el.dataset.dec = x[1][0]; el.textContent = x[1][1];
   });
+  document.querySelector('#dec-quiet').classList.toggle('in-more', session.awaiting);
   document.querySelector('#btn-dec-custom-toggle').classList.toggle('hidden', !session.awaiting);
   return q;
 }
 
+var _hideTimer = null; // closing animation of the question card
+
 export function showDecision() {
+  clearTimeout(_hideTimer); // it may still be closing from a moment ago
+  document.querySelector('#decision').classList.remove('hiding');
   renderDecision();
   document.querySelector('#screen-session').classList.add('asking');
   var d = document.querySelector('#decision'); d.classList.remove('hidden');
@@ -383,7 +400,8 @@ export function hideDecision() {
   var d = document.querySelector('#decision');
   d.classList.add('hiding');
   document.querySelector('#screen-session').classList.remove('asking');
-  setTimeout(function () { d.classList.add('hidden'); d.classList.remove('hiding'); }, 180);
+  clearTimeout(_hideTimer);
+  _hideTimer = setTimeout(function () { d.classList.add('hidden'); d.classList.remove('hiding'); }, 180);
   document.querySelector('#session-dock').classList.remove('hidden');
   var decRec = getDecRec();
   if (decRec) { try { decRec.stop(); } catch (e) {} setDecRec(null); }
@@ -475,10 +493,34 @@ export function upcomingAlerts(session) {
   return out.filter(function (a) { return a.at > now(); });
 }
 
+// The rest of the plan as focus and break periods, so a study group can show who
+// is focusing even while that person's phone is locked.
+export function planSegments(session) {
+  if (!session || session.finished || session.ended || session.paused || !session.blocks[session.idx]) return [];
+  var out = [], t;
+  if (session.awaiting) {
+    if (!session.autoUntil) return [];
+    t = session.autoUntil;
+  } else {
+    out.push({ f: curBlock().type === 'focus', s: 0, e: session.endAt });
+    t = session.endAt + (curBlock().type === 'focus' ? AUTO_MS : 0);
+  }
+  for (var i = session.idx + 1; i < session.blocks.length; i++) {
+    var b = session.blocks[i], end = t + b.min * 60000;
+    out.push({ f: b.type === 'focus', s: t, e: end });
+    t = end + (b.type === 'focus' ? AUTO_MS : 0);
+  }
+  return out;
+}
+
 var _alertTimer = null;
 export function planAlerts() {
   clearTimeout(_alertTimer);
-  _alertTimer = setTimeout(function () { saveAlerts(upcomingAlerts(getSession())); }, 400);
+  _alertTimer = setTimeout(function () {
+    if (LS.get('together', null)) return; // a group session has its own alerts
+    saveAlerts(upcomingAlerts(getSession()));
+    saveStudy(planSegments(getSession())); // for study groups
+  }, 400);
 }
 
 // The session as it was at a given moment, so the person can go back to it.
@@ -568,7 +610,7 @@ export function returnToPlan() {
 function showAway(session) {
   var ran = Math.round(((session.focusMs || 0) - (session.left.focusMs || 0)) / 60000);
   var asks = session.asks || [];
-  document.querySelector('#away-text').textContent = 'Your plan kept running, with ' + human(Math.max(0, ran)) + ' of focus time.' +
+  document.querySelector('#away-text').textContent = human(Math.max(0, ran)) + ' of focus passed.' +
     (asks.length ? ' Tick what you finished.' : '');
   var list = document.querySelector('#away-list');
   var ticked = Array.prototype.map.call(list.querySelectorAll('input:checked'), function (x) { return x.value; });
@@ -596,6 +638,7 @@ document.querySelector('#away-save').addEventListener('click', function () {
   });
   closeAway(session);
   if (session.ended) { if (_finishDayFn) _finishDayFn(); return; }
+  if (session.awaiting) { startAuto(); planAlerts(); } // a full countdown, now that it can be seen
   saveSession();
 });
 

@@ -108,7 +108,6 @@
         <div class="budget-line"><span id="budget-used">0 min</span><span id="budget-total">of 180 min</span></div>
         <div class="track"><div class="fill" id="budget-fill"></div></div>
         <p class="warn hidden" id="budget-warn"></p>
-        <p class="budget-note" id="budget-note"></p>
       </div>
 
       <div class="tools-row">
@@ -152,6 +151,7 @@
         <div class="count" id="countdown">25:00</div>
       </div>
       <p class="next" id="next-up">Next: &mdash;</p>
+      <button class="alert-note hidden" id="alert-note" type="button"></button>
 
       <div class="decision hidden" id="decision">
         <p class="dq" id="decision-q">Time's up. Are you done?</p>
@@ -163,7 +163,6 @@
           <button class="btn primary" id="dec-main" data-dec="done">Finished</button>
           <button class="btn" id="dec-alt" data-dec="5">+5 min</button>
         </div>
-        <button class="dcustom-toggle" id="dec-quiet" data-dec="block">Move on, not finished</button>
         <button class="dcustom-toggle" id="btn-dec-custom-toggle">More options</button>
         <div class="dcustom" id="dcustom">
           <button class="mic sm" id="btn-mic-dec" aria-label="Answer with your voice">
@@ -175,6 +174,7 @@
           <input type="number" id="dec-min" inputmode="numeric" min="1" max="120" placeholder="min">
           <button class="btn" id="dec-add">Add</button>
         </div>
+        <button class="dcustom-toggle" id="dec-quiet" data-dec="5">Add 5 minutes</button>
         <p class="mic-live" id="dec-live"></p>
       </div>
     </div>
@@ -198,7 +198,6 @@
         <div id="away-list"></div>
         <button class="btn primary" id="away-save" type="button">Save</button>
         <button class="btn" id="away-back" type="button">I was not working</button>
-        <p class="away-note">This takes you back to where you left off.</p>
       </div>
     </div>
   </section>
@@ -249,6 +248,140 @@
       <div id="prog-body"></div>
       <button class="link wide" id="btn-full-history">See full history</button>
     </div>
+  </section>
+
+  <!-- ============ STUDY GROUPS ============ -->
+  <section class="screen hidden" id="screen-groups" data-screen="groups">
+    <header class="top"><div class="top-title">Groups</div><span>&nbsp;</span><span>&nbsp;</span></header>
+    <div class="body" id="groups-list"></div>
+    <footer class="dock"><button class="btn primary" id="g-create" type="button">Create a group</button></footer>
+  </section>
+
+  <section class="screen hidden" id="screen-group-new" data-screen="group-new">
+    <header class="top">
+      <button class="link" id="g-form-back" type="button">Back</button>
+      <div class="top-title" id="g-form-title">New group</div>
+      <span class="link ghost">Back</span>
+    </header>
+    <div class="body">
+      <div id="g-kind-box"><h2 class="label">What is this group for?</h2>
+      <div class="cg c2 g-kinds" id="g-kinds"><button class="time-chip" type="button" data-kind="study">Studying</button><button class="time-chip" type="button" data-kind="apply">Applications</button><button class="time-chip" type="button" data-kind="work">Work</button><button class="time-chip" type="button" data-kind="other">Something else</button></div></div>
+      <label class="label" for="g-name">Group name</label>
+      <input type="text" id="g-name" maxlength="40" autocomplete="off" placeholder="For example, 300L Chemistry">
+      <p class="onb-err hidden" id="g-err"></p>
+      <div class="hidden" id="g-goal-box"><h2 class="label g-gap">Weekly goal for each person</h2>
+      <div class="g-goals" id="g-goals">
+        <button class="time-chip" type="button" data-h="5">5h</button>
+        <button class="time-chip" type="button" data-h="10">10h</button>
+        <button class="time-chip" type="button" data-h="15">15h</button>
+        <button class="time-chip" type="button" data-h="20">20h</button>
+      </div></div>
+    </div>
+    <footer class="dock"><button class="btn primary" id="g-save" type="button">Create group</button></footer>
+  </section>
+
+  <section class="screen hidden" id="screen-group-invite" data-screen="group-invite">
+    <header class="top">
+      <span class="link ghost">Done</span>
+      <div class="top-title">Invite friends</div>
+      <button class="link" id="gi-done" type="button">Done</button>
+    </header>
+    <div class="body g-mid">
+      <div class="g-big" id="gi-icon"></div>
+      <h1 id="gi-title"></h1>
+      <div class="g-msg"><span id="gi-text"></span><b id="gi-link"></b></div>
+    </div>
+    <footer class="dock">
+      <button class="btn primary" id="gi-share" type="button">Share on WhatsApp</button>
+      <button class="btn" id="gi-copy" type="button">Copy link</button>
+    </footer>
+  </section>
+
+  <section class="screen hidden" id="screen-group-join" data-screen="group-join">
+    <header class="top">
+      <span class="brand-name">Dayman</span>
+      <button class="link" id="gj-skip" type="button">Not now</button>
+    </header>
+    <div class="body g-mid" id="gj-body"></div>
+    <footer class="dock">
+      <button class="btn primary hidden" id="gj-join" type="button">Join the group</button>
+      <button class="btn hidden" id="gj-login" type="button">I already have an account</button>
+    </footer>
+  </section>
+
+  <section class="screen hidden" id="screen-group" data-screen="group">
+    <header class="top">
+      <button class="link" id="gp-back" type="button">Back</button>
+      <div class="top-title" id="gp-title">Group</div>
+      <button class="link" id="gp-invite" type="button">Invite</button>
+    </header>
+    <div class="body" id="gp-body"></div>
+    <footer class="dock"><button class="btn primary" id="gp-start" type="button">Start focusing</button></footer>
+  </section>
+
+  <section class="screen hidden" id="screen-group-week" data-screen="group-week">
+    <header class="top">
+      <button class="link" id="gw-close" type="button">Close</button>
+      <div class="top-title">Last week</div>
+      <span class="link ghost">Close</span>
+    </header>
+    <div class="body g-mid" id="gw-body"></div>
+    <footer class="dock"><button class="btn primary" id="gw-share" type="button">Share my week</button></footer>
+  </section>
+
+  <!-- ============ GROUP SESSIONS ============ -->
+  <section class="screen hidden" id="screen-group-plan" data-screen="group-plan">
+    <header class="top"><button class="link" id="sp-back" type="button">Back</button><div class="top-title">Plan a session</div><span class="link ghost">Back</span></header>
+    <div class="body">
+      <h2 class="label">Day</h2>
+      <div class="cg c3" id="sp-day"><button class="time-chip" type="button" data-k="day" data-v="0">Today</button><button class="time-chip" type="button" data-k="day" data-v="1">Tomorrow</button><button class="time-chip" type="button" data-k="day" data-v="2"></button></div>
+      <label class="label g-gap" for="sp-time">Start time</label>
+      <input type="time" id="sp-time">
+      <p class="onb-err hidden" id="sp-err"></p>
+      <h2 class="label g-gap">How long</h2>
+      <div class="cg c4"><button class="time-chip" type="button" data-k="minutes" data-v="60">1h</button><button class="time-chip" type="button" data-k="minutes" data-v="120">2h</button><button class="time-chip" type="button" data-k="minutes" data-v="180">3h</button><button class="time-chip" type="button" data-k="minutes" data-v="240">4h</button></div>
+      <div class="rep"><b id="sp-rep-label">Repeat every weekday</b>
+        <button class="toggle" id="sp-repeat" type="button" role="switch" aria-checked="false" aria-labelledby="sp-rep-label"><span class="toggle-knob"></span></button></div>
+    </div>
+    <footer class="dock"><button class="btn primary" id="sp-save" type="button">Plan it</button></footer>
+  </section>
+
+  <section class="screen hidden" id="screen-group-focus" data-screen="group-focus">
+    <header class="top"><button class="link" id="sf-back" type="button">Back</button><div class="top-title" id="sf-title">You are in</div><span class="link ghost">Back</span></header>
+    <div class="body">
+      <label class="tg-q" for="sf-text" id="sf-q">What will you focus on?</label>
+      <div class="task-area"><textarea id="sf-text" rows="3" maxlength="120" ></textarea>
+        <button class="mic-inline" type="button" data-mic="#sf-text" aria-label="Say it instead"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" stroke="currentColor" stroke-width="1.6"/><path d="M5.5 12a6.5 6.5 0 0 0 13 0M12 18.5V21" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
+      <p class="onb-err hidden" id="sf-err"></p>
+      <p class="tg-hint">Your group will see this.</p>
+      <button class="link wide hidden" id="sf-out" type="button">I cannot make it</button>
+    </div>
+    <footer class="dock"><button class="btn primary" id="sf-save" type="button">Save</button></footer>
+  </section>
+
+  <section class="screen hidden" id="screen-together" data-screen="together">
+    <header class="top"><button class="link" id="tg-leave" type="button">Leave</button><div class="top-title" id="tg-title"></div><button class="link" id="tg-voice" type="button">Voice on</button></header>
+    <div class="body" id="tg-body"></div>
+    <footer class="dock"><button class="btn primary hidden" id="tg-main" type="button">I am ready</button><button class="btn hidden" id="tg-alt" type="button">I was away for this one</button></footer>
+  </section>
+
+  <section class="screen hidden" id="screen-group-finish" data-screen="group-finish">
+    <header class="top"><span class="link ghost">Skip</span><div class="top-title">Well done</div><button class="link" id="fn-skip" type="button">Skip</button></header>
+    <div class="body">
+      <h1 class="tg-q tight" id="fn-focus"></h1>
+      <label class="label g-gap" for="fn-text" id="fn-ask">One thing you learned</label>
+      <div class="task-area"><textarea id="fn-text" rows="4" maxlength="280"></textarea>
+        <button class="mic-inline" type="button" data-mic="#fn-text" aria-label="Say it instead"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" stroke="currentColor" stroke-width="1.6"/><path d="M5.5 12a6.5 6.5 0 0 0 13 0M12 18.5V21" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
+      <p class="onb-err hidden" id="fn-err"></p>
+      <div class="cg c2 g-gap" id="fn-result"><button class="time-chip" type="button" data-v="finished">Finished</button><button class="time-chip" type="button" data-v="still">Still on it</button></div>
+    </div>
+    <footer class="dock"><button class="btn primary" id="fn-save" type="button">Share with the group</button></footer>
+  </section>
+
+  <section class="screen hidden" id="screen-group-result" data-screen="group-result">
+    <header class="top"><button class="link" id="gr-close" type="button">Close</button><div class="top-title" id="gr-title"></div><span class="link ghost">Close</span></header>
+    <div class="body" id="gr-body"></div>
+    <footer class="dock"><button class="btn primary" id="gr-next" type="button">Plan the next session</button></footer>
   </section>
 
   <!-- ============ REWARDS ============ -->
@@ -337,6 +470,8 @@
       </div>
 
       <div class="onb-form" id="si-form-signup">
+        <label class="label" for="si-signup-name">Your name</label>
+        <input type="text" id="si-signup-name" autocomplete="name" maxlength="40" placeholder="What friends call you">
         <label class="label" for="si-signup-email">Email</label>
         <input type="email" id="si-signup-email" inputmode="email" autocomplete="email" placeholder="you@example.com">
         <label class="label" for="si-signup-pw">Password</label>
@@ -350,6 +485,7 @@
         <input type="email" id="si-login-email" inputmode="email" autocomplete="email" placeholder="you@example.com">
         <label class="label" for="si-login-pw">Password</label>
         <input type="password" id="si-login-pw" autocomplete="current-password" placeholder="Your password">
+        <button class="link sm forgot" type="button" data-forgot="si-">Forgot password?</button>
         <p class="onb-err hidden" id="si-login-err"></p>
         <button class="btn primary" id="si-login-go">Log in</button>
       </div>
@@ -375,6 +511,8 @@
       </div>
 
       <div class="onb-form" id="onb-form-signup">
+        <label class="label" for="onb-signup-name">Your name</label>
+        <input type="text" id="onb-signup-name" autocomplete="name" maxlength="40" placeholder="What friends call you">
         <label class="label" for="onb-signup-email">Email</label>
         <input type="email" id="onb-signup-email" inputmode="email" autocomplete="email" placeholder="you@example.com">
         <label class="label" for="onb-signup-pw">Password</label>
@@ -388,6 +526,7 @@
         <input type="email" id="onb-login-email" inputmode="email" autocomplete="email" placeholder="you@example.com">
         <label class="label" for="onb-login-pw">Password</label>
         <input type="password" id="onb-login-pw" autocomplete="current-password" placeholder="Your password">
+        <button class="link sm forgot" type="button" data-forgot="onb-">Forgot password?</button>
         <p class="onb-err hidden" id="onb-login-err"></p>
         <button class="btn primary" id="onb-login-go">Log in</button>
       </div>
@@ -395,6 +534,34 @@
       <div class="onb-divider"><span>or</span></div>
       <a class="onb-link" id="onb-guest" href="#">Continue as guest</a>
     </div>
+  </section>
+
+  <!-- ============ FORGOT PASSWORD ============ -->
+  <section class="screen hidden" id="screen-reset" data-screen="reset">
+    <header class="top"><button class="link" id="rs-back" type="button">Back</button><div class="top-title">Reset password</div><span class="link ghost">Back</span></header>
+    <div class="body">
+      <div id="rs-form">
+        <p class="rs-lead">We will email you a link to choose a new one.</p>
+        <label class="label" for="rs-email">Email</label>
+        <input type="email" id="rs-email" inputmode="email" autocomplete="email" placeholder="you@example.com">
+      </div>
+      <div class="hidden" id="rs-sent" role="status">
+        <h1 class="tg-q">Check your email</h1>
+        <p class="rs-lead">If <b id="rs-to"></b> has a Dayman account, the link is on its way. Check your spam folder too.</p>
+      </div>
+      <p class="onb-err hidden" id="rs-err" role="alert"></p>
+    </div>
+    <footer class="dock"><button class="btn primary" id="rs-go" type="button">Send the link</button></footer>
+  </section>
+  <section class="screen hidden" id="screen-newpass" data-screen="newpass">
+    <header class="top"><span class="link ghost">Back</span><div class="top-title">New password</div><span class="link ghost">Back</span></header>
+    <div class="body">
+      <p class="rs-lead">Choose a new password for <b id="np-who"></b></p>
+      <label class="label" for="np-pw">New password</label>
+      <input type="password" id="np-pw" autocomplete="new-password" placeholder="At least 6 characters">
+      <p class="onb-err hidden" id="np-err" role="alert"></p>
+    </div>
+    <footer class="dock"><button class="btn primary" id="np-go" type="button">Save password</button></footer>
   </section>
 
   <!-- ============ WELCOME (new account) ============ -->
@@ -524,6 +691,12 @@
     </svg>
     <span>Progress</span>
   </button>
+  <button class="nav-tab" data-screen="groups">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.4c2.2.8 3.5 2.8 3.5 5.6"/>
+    </svg>
+    <span>Groups</span>
+  </button>
   <button class="nav-tab" data-screen="rewards">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
       <circle cx="12" cy="8" r="6"/><path d="M15.477 12.89L17 22l-5-3-5 3 1.523-9.11"/>
@@ -541,5 +714,5 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js" integrity="sha384-2zrRDgDHSYB/GN3nFW3fsZXoxEhKIr3N2h63Tc6DEOB9JJdFIu8xMJT2Cph/gBil" crossorigin="anonymous"></script>
 <!-- config is a plain script; if missing (404) the app just runs in guest mode -->
 <script src="js/supabase-config.js"></script>
-<script type="module" src="js/app.js?v=18"></script></body>
+<script type="module" src="js/app.js?v=26"></script></body>
 </html>

@@ -26,6 +26,10 @@ import {
 import { syncNow, exportData } from './sync.js';
 import { syncLeaderboard } from './leaderboard.js';
 import { stopAlerts } from './notify.js';
+import { ask } from './ask.js';
+import { initPassword, continueRecovery } from './password.js';
+import { setTogetherNav, resumeTogether } from './together.js';
+import { setGroupNav, openGroups, openInvite, openCreate, readInvite, hasInvite, continueInvite, checkGroups } from './groups.js';
 import { displayName, avatarInitial, setDisplayName, onIdentityChange, ensureIdentity, resetIdentity } from './identity.js';
 
 // ---- plan init ----
@@ -142,13 +146,13 @@ function saveDraft() {
 
 // ---- technique list (flat cards) ----
 var TECHS = [
-  { id: 'pomodoro', name: 'Pomodoro', desc: '25 minutes of focus, 5 minute breaks, 15 after every fourth',
+  { id: 'pomodoro', name: 'Pomodoro', desc: '25 min focus, 5 min break',
     icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/></svg>' },
-  { id: '5217', name: '52/17', desc: '52 minutes of focus, 17 minute breaks',
+  { id: '5217', name: '52/17', desc: '52 min focus, 17 min break',
     icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12M6 21h12M7 3c0 5 10 6 10 9s-10 4-10 9M17 3c0 5-10 6-10 9s10 4 10 9"/></svg>' },
-  { id: 'deep', name: 'Deep blocks', desc: '50 minutes of focus, 10 minute breaks',
+  { id: 'deep', name: 'Deep blocks', desc: '50 min focus, 10 min break',
     icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="6" rx="1.5"/><rect x="4" y="14" width="16" height="6" rx="1.5"/></svg>' },
-  { id: 'custom', name: 'Custom', desc: 'Choose your own focus and break lengths',
+  { id: 'custom', name: 'Custom', desc: 'Set your own times',
     icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>' }
 ];
 
@@ -227,6 +231,9 @@ function initPlan() {
 }
 
 function goPlan() {
+  var own = getSession();
+  if (own && !own.finished && own.paused && document.body.dataset.screen !== 'session' && LS.get('session', null)) { show('session'); renderSession(); return; } // your own plan was waiting
+  if (hasInvite()) { openInvite(); return; } // an invitation is waiting
   show('plan');
   refreshHints();
   renderLevelBadge();
@@ -299,12 +306,9 @@ $('#btn-rearrange').addEventListener('click', function () {
     speak('Rearranged your day.', { interrupt: true });
   }
 });
-function askCancelPlan() {
-  if (!plan.tasks.length) return false;
-  return confirm('Cancel this plan? Your tasks and time budget are cleared.');
-}
-$('#btn-cancel-plan-top').addEventListener('click', function () {
-  if (!askCancelPlan()) return;
+$('#btn-cancel-plan-top').addEventListener('click', async function () {
+  if (!plan.tasks.length) return;
+  if (!await ask({ title: 'Cancel this plan?', text: 'Your tasks will be cleared.', yes: 'Cancel plan', no: 'Keep my plan', danger: true })) return;
   cancelPlan();
   renderSchedule(true);
   goPlan();
@@ -339,6 +343,7 @@ $('#bottom-nav').addEventListener('click', function (e) {
   unlockAudio();
   if (screen === 'plan') { goPlan(); }
   else if (screen === 'progress') { renderProgress(); show('progress'); }
+  else if (screen === 'groups') { openGroups(); }
   else if (screen === 'rewards') { renderRewards(); show('rewards'); }
   else if (screen === 'settings') { renderSettings(); show('settings'); }
 });
@@ -356,8 +361,8 @@ $('#btn-settings-account').addEventListener('click', function () {
   if (currentUser()) { initProfile(); show('profile'); return; }
   initSignin(); openSignin();
 });
-$('#btn-settings-clear').addEventListener('click', function () {
-  if (!confirm('Clear all data? This removes your history, badges, and settings on this device.')) return;
+$('#btn-settings-clear').addEventListener('click', async function () {
+  if (!await ask({ title: 'Clear all data?', text: 'Your history, badges and settings will be removed from this device.', yes: 'Clear all data', no: 'Keep my data', danger: true })) return;
   try { clearAppData(); } catch (e) {}
   toast('All data cleared');
   renderLevelBadge();
@@ -403,10 +408,11 @@ $('#btn-quit').addEventListener('click', function () {
   import('./screens.js').then(function (m) { m.finishDay(); });
 });
 // Cancel the rest of the day: bank the real time worked, keep the record.
-$('#btn-cancel-plan').addEventListener('click', function () {
+$('#btn-cancel-plan').addEventListener('click', async function () {
+  if (!getSession()) return;
+  if (!await ask({ title: 'Stop for today?', text: 'Your focused time is saved.', yes: 'Stop for today', no: 'Keep going', danger: true })) return;
   var session = getSession();
-  if (!session) return;
-  if (!confirm('Stop for today? Time you have focused is saved and the rest of the plan is dropped.')) return;
+  if (!session || session.finished) return; // the plan ended while the question was open
   creditFocus();
   var cb = curBlock();
   if (cb && cb.type === 'focus') markBlockDone();
@@ -505,10 +511,12 @@ function wireAuthForm(prefix, onSuccess) {
   // signup
   var suBtn = $('#' + prefix + 'signup-go');
   if (suBtn) suBtn.addEventListener('click', async function () {
+    var name = ($('#' + prefix + 'signup-name').value || '').trim();
     var email = ($('#' + prefix + 'signup-email').value || '').trim();
     var pw = $('#' + prefix + 'signup-pw').value || '';
     var errEl = $('#' + prefix + 'signup-err');
     errEl.classList.add('hidden');
+    if (!name) { errEl.textContent = 'Please enter your name.'; errEl.classList.remove('hidden'); return; }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
       errEl.textContent = 'Please enter a valid email.'; errEl.classList.remove('hidden'); return;
     }
@@ -519,7 +527,7 @@ function wireAuthForm(prefix, onSuccess) {
     if (emailInput) emailInput.disabled = true;
     if (pwInput) pwInput.disabled = true;
     this.disabled = true; this.textContent = 'Creating...';
-    var res = await signUp(email, pw);
+    var res = await signUp(email, pw, name);
     if (emailInput) emailInput.disabled = false;
     if (pwInput) pwInput.disabled = false;
     this.disabled = false; this.textContent = 'Create account';
@@ -588,9 +596,9 @@ function resetAuthForms(prefix) {
   if (e2) e2.classList.add('hidden');
 }
 
-function finishOnboarding(celebrate) {
+function continueAsGuest() {
   LS.set('onboarded', true);
-  if (celebrate) { celebrateWelcome(); } else { goPlan(); }
+  goPlan();
 }
 
 /* New account: one welcome page, then the planner. */
@@ -634,10 +642,10 @@ function initOnboarding() {
   if (_onbWired) { openOnboarding(); return; }
   _onbWired = true;
   wireAuthForm('onb-', function (how, email) {
-    if (how === 'signup') finishOnboarding(true);
-    else { LS.set('onboarded', true); afterLogin(how, email, goPlan); }
+    LS.set('onboarded', true);
+    afterLogin(how, email, goPlan);
   });
-  $('#onb-guest').addEventListener('click', function () { finishOnboarding(false); });
+  $('#onb-guest').addEventListener('click', continueAsGuest);
   openOnboarding();
 }
 
@@ -655,6 +663,8 @@ function initSignin() {
     afterLogin(how, email, function () { renderSettings(); show('settings'); });
   });
   $('#si-back').addEventListener('click', function () {
+    if (hasInvite()) { openInvite(); return; }
+    if (LS.get('afterSignIn', null)) { LS.set('afterSignIn', null); openGroups(); return; }
     renderSettings(); show('settings');
   });
 }
@@ -663,6 +673,9 @@ function initSignin() {
    first login after confirming the email. Everyone else goes straight in. */
 function afterLogin(how, email, next) {
   paintIdentity();
+  if (hasInvite()) { LS.set('onboarded', true); LS.set(welcomedKey(), true); LS.set('newAccount', null); continueInvite(); return; }
+  checkGroups();
+  if (LS.get('afterSignIn', null) === 'create') { LS.set('afterSignIn', null); LS.set(welcomedKey(), true); openCreate(); return; }
   var isNew = how === 'signup' || LS.get('newAccount', null) === String(email).toLowerCase();
   if (isNew && !hasWelcomed()) celebrateWelcome(); else next();
 }
@@ -740,7 +753,7 @@ function wireProfile() {
   });
   // sign out
   $('#btn-profile-logout').addEventListener('click', async function () {
-    if (!confirm('Sign out? Your data stays on this device.')) return;
+    if (!await ask({ title: 'Sign out?', text: 'Your data stays on this device.', yes: 'Sign out', no: 'Stay signed in' })) return;
     await syncNow();
     await stopAlerts();
     await signOut();
@@ -751,8 +764,8 @@ function wireProfile() {
   });
   // delete
   $('#btn-profile-delete').addEventListener('click', async function () {
-    if (!confirm('Delete your account? Your login, history and leaderboard scores are removed for good.')) return;
-    if (!confirm('Are you sure? This cannot be undone.')) return;
+    if (!await ask({ title: 'Delete your account?', text: 'Your login, history and leaderboard scores will be removed for good.', yes: 'Delete my account', no: 'Keep my account', danger: true })) return;
+    if (!await ask({ title: 'Are you sure?', text: 'This cannot be undone.', yes: 'Yes, delete it', no: 'Keep my account', danger: true })) return;
     var res = await deleteAccount();
     if (res.error) { toast(res.error); return; }
     clearAppData();
@@ -793,6 +806,31 @@ onIdentityChange(function () {
   returnToPlan();
 })();
 
+// ---- study groups ----
+setGroupNav({
+  show: show,
+  plan: function () { if (LS.get('onboarded', false)) goPlan(); else initOnboarding(); },
+  signIn: function (tab) {
+    initSignin(); openSignin();
+    if (tab === 'login') $('#si-tab-login').click();
+  }
+});
+initPassword({
+  show: show,
+  plan: function () { ensureIdentity().then(function () { paintIdentity(); syncNow(); goPlan(); }); },
+  signIn: function () { initSignin(); openSignin(); $('#si-tab-login').click(); },
+  onboarding: function () { initOnboarding(); $('.onb-tab[data-tab=login]').click(); }
+});
+setTogetherNav({
+  show: function (name) {
+    // one timer at a time: your own plan waits until the group session ends
+    if (name === 'together') { var own = getSession(); if (own && !own.finished && !own.paused) togglePause(); }
+    show(name);
+  },
+  plan: function () { goPlan(); }
+});
+readInvite();
+
 // ---- splash → boot ----
 (function bootApp() {
   var hasSession = !!getSession();
@@ -807,7 +845,13 @@ onIdentityChange(function () {
       renderLastPlan();
     }
     await ensureIdentity();
-    if (!onboarded) {
+    checkGroups();
+    if (continueRecovery()) return;
+    if (await resumeTogether()) return;
+    if (hasInvite()) {
+      paintIdentity();
+      openInvite();
+    } else if (!onboarded) {
       initOnboarding();
     } else {
       paintIdentity();
@@ -825,6 +869,8 @@ onIdentityChange(function () {
       if (currentUser() && await syncNow()) syncLeaderboard();
       await ensureIdentity();
       paintIdentity();
+      if (continueRecovery()) return;
+      if (await resumeTogether()) return;
       planAlerts();
     });
   } else {

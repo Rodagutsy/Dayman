@@ -133,18 +133,27 @@ create policy "Authenticated can read weekly scores"
   using (auth.role() = 'authenticated');
 
 -- 4. Auto-create profile on signup
-create or replace function handle_new_user()
-returns trigger as $$
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql security definer set search_path = ''
+as $$
 begin
-  insert into profiles (id, display_name)
-  values (new.id, coalesce(new.raw_user_meta_data->>'display_name', ''));
+  insert into public.profiles (id, display_name)
+  values (new.id, coalesce(new.raw_user_meta_data->>'display_name', ''))
+  on conflict (id) do nothing;
+  return new;
+exception when others then
+  -- a missing profile must never stop someone from signing up
+  raise warning 'handle_new_user: %', sqlerrm;
   return new;
 end;
-$$ language plpgsql security definer;
+$$;
+revoke execute on function public.handle_new_user() from public, anon, authenticated;
 
-create or replace trigger on_auth_user_created
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
   after insert on auth.users
-  for each row execute function handle_new_user();
+  for each row execute function public.handle_new_user();
 
 -- 6. Let a signed-in user delete their own login. Every table above refers to
 -- auth.users with "on delete cascade", so all of their data goes with it.

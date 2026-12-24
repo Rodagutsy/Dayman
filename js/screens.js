@@ -35,7 +35,7 @@ export function show(name) {
   updateBottomNav(name);
 }
 
-var NAV_SCREENS = ['plan', 'progress', 'rewards', 'settings'];
+var NAV_SCREENS = ['plan', 'progress', 'groups', 'rewards', 'settings'];
 function updateBottomNav(name) {
   var nav = $('#bottom-nav');
   if (!nav) return;
@@ -232,13 +232,13 @@ export function renderSchedule(resetCollapse) {
     row.innerHTML =
       '<div class="thead"><div class="tname-wrap"><textarea class="tname" rows="1" aria-label="Task name"></textarea></div>' +
       '<button class="tmore" data-a="menu" aria-label="Move or delete this task" aria-expanded="' + open + '">' + MORE_SVG + '</button></div>' +
-      '<p class="tmeta">' + meta +
-      (t.fromHistory ? ' · your usual pace' : '') +
-      (hasClockTime(t.name) ? '<br>Follows the list order. Fixed clock times are not supported yet.' : '') + '</p>' +
+      '<div class="tfoot"><p class="tmeta">' + meta +
+      
+      (hasClockTime(t.name) ? '<br>Clock times are not supported yet.' : '') + '</p>' +
       '<div class="tctl">' +
-      '<button class="iconbtn" data-a="minus">&minus;5 min</button>' +
-      '<button class="iconbtn" data-a="plus">+5 min</button>' +
-      '</div>' +
+      '<button class="iconbtn" data-a="minus" aria-label="5 minutes less">&minus;5</button>' +
+      '<button class="iconbtn" data-a="plus" aria-label="5 minutes more">+5</button>' +
+      '</div></div>' +
       (open ? '<div class="tmenu">' +
         '<button data-a="up"' + (i === 0 ? ' disabled' : '') + '>Move up</button>' +
         '<button data-a="down"' + (i === plan.tasks.length - 1 ? ' disabled' : '') + '>Move down</button>' +
@@ -270,29 +270,15 @@ export function renderSchedule(resetCollapse) {
   var used = mins.total, tot = plan.budget;
   $('#budget-used').textContent = human(used) + ' planned';
   $('#budget-total').textContent = 'budget ' + human(tot);
-  var pct = Math.min(100, Math.round(used / Math.max(1, tot) * 100));
-  var fill = $('#budget-fill'); fill.style.width = pct + '%';
+  var fill = $('#budget-fill');
+  fill.style.width = Math.min(100, Math.round(used / Math.max(1, tot) * 100)) + '%';
   var unplaced = plan.tasks.filter(function (t) { return laid.left[t.id]; });
   fill.classList.toggle('over', unplaced.length > 0);
   var w = $('#budget-warn');
-  var slack = tot - used;
   if (unplaced.length) {
-    w.textContent = 'Not everything fits in ' + human(tot) + '. Left out today: ' +
-      unplaced.map(function (t) { return t.name + ' (' + human(laid.left[t.id]) + ')'; }).join(', ') +
-      '. Shorten a task or add time to include it.';
-    w.classList.remove('hidden'); w.classList.remove('info');
-  } else if (slack >= 30 && plan.tasks.length) {
-    w.textContent = 'You have ' + human(slack) + ' free. Add a task, or give one more time.';
-    w.classList.remove('hidden'); w.classList.add('info');
-  } else w.classList.add('hidden');
-
-  var note = $('#budget-note');
-  if (note) {
-    note.innerHTML = mins.brk > 0
-      ? 'Breaks sit inside your budget: <strong>' + human(mins.focus) + ' focus</strong> + <strong>' +
-        human(mins.brk) + ' break' + (mins.brk === 1 ? '' : 's') + '</strong> = ' + human(mins.total) + '.'
-      : 'No breaks are needed. All <strong>' + human(mins.total) + '</strong> is focus time.';
+    w.textContent = 'Does not fit: ' + unplaced.map(function (t) { return t.name + ' (' + human(laid.left[t.id]) + ')'; }).join(', ');
   }
+  w.classList.toggle('hidden', !unplaced.length);
 
   var tl = $('#timeline .dh-inner'); tl.innerHTML = '';
   if (!blocks.length) { tl.innerHTML = '<p class="empty">Add some tasks to see your timeline.</p>'; }
@@ -431,8 +417,11 @@ export function finishDay(opts) {
   renderRecap(rec, gain, unlocks, cancelled);
   hideScanlines();
   show('recap');
-  allDone();
-  setTimeout(function () { burst(100); }, 300);
+  // stopping early is fine, but it is not a win to celebrate
+  if (!cancelled) {
+    allDone();
+    setTimeout(function () { burst(100); }, 300);
+  }
   var prevLevel = levelOf(totalXp(h) - gain.total);
   var curLevel = levelOf(totalXp(h));
   if (curLevel.level > prevLevel.level) {
@@ -487,9 +476,8 @@ function renderRecap(rec, gain, unlocks, cancelled) {
   var ub = $('#recap-unlocks'); ub.innerHTML = '';
   unlocks.forEach(function (b) {
     var el = document.createElement('div'); el.className = 'unlock';
-    el.innerHTML = '<div class="uk">Badge unlocked</div><div class="un"></div><div class="ud"></div>';
+    el.innerHTML = '<span class="un"></span><span class="uk">New badge</span>';
     $('.un', el).textContent = b.name;
-    $('.ud', el).textContent = b.crit;
     ub.appendChild(el);
   });
   var box = $('#recap-list'); box.innerHTML = '';
@@ -497,8 +485,8 @@ function renderRecap(rec, gain, unlocks, cancelled) {
     var max = Math.max(1, t.planned, t.actual);
     var el = document.createElement('div'); el.className = 'rrow';
     el.innerHTML = '<div class="rn"></div>' +
-      '<div class="rb"><span>planned ' + t.planned + 'm</span><span>actual ' + t.actual + 'm</span>' +
-      '<span>' + extText(t.ext) + '</span></div>' +
+      '<div class="rb"><span>' + t.actual + 'm of ' + t.planned + 'm</span>' +
+      (t.ext ? '<span>' + extText(t.ext) + '</span>' : '') + '</div>' +
       '<div class="bar"><span class="plan" style="width:' + (t.planned / max * 100) + '%"></span>' +
       '<span class="act" style="width:' + (Math.min(t.actual, max) / max * 100) + '%"></span></div>';
     $('.rn', el).textContent = (t.name || '');

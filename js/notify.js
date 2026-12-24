@@ -51,6 +51,12 @@ async function register(sb, user) {
   return true;
 }
 
+// For reminders of group sessions: true when this device will receive them.
+export async function registerDevice() {
+  var sb = getClient(), user = currentUser();
+  try { return !!(sb && user && supported() && await register(sb, user)); } catch (e) { return false; }
+}
+
 // alerts: [{ at, title, body }]. An empty list cancels what was saved.
 export async function saveAlerts(alerts) {
   var sb = getClient(), user = currentUser();
