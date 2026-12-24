@@ -442,6 +442,7 @@
         </div>
       </div>
 
+
       <div class="settings-card">
         <div class="settings-row">
           <div class="settings-info">
@@ -451,6 +452,8 @@
           <button class="settings-action danger" id="btn-settings-clear">Clear</button>
         </div>
       </div>
+
+      <div class="hidden" id="settings-signout"><button class="btn" id="btn-settings-signout" type="button">Sign out</button></div>
 
       <p class="settings-footer">Dayman v1.0 &middot; <span id="settings-privacy">Your data stays on this device.</span></p>
     </div>
@@ -646,16 +649,6 @@
       <div class="settings-card">
         <div class="settings-row">
           <div class="settings-info">
-            <span class="settings-label">Sign out</span>
-            <span class="settings-desc" id="profile-sync-status"></span>
-          </div>
-          <button class="settings-action danger" id="btn-profile-logout">Sign out</button>
-        </div>
-      </div>
-
-      <div class="settings-card">
-        <div class="settings-row">
-          <div class="settings-info">
             <span class="settings-label">Delete account</span>
             <span class="settings-desc">Permanently remove your account and all server data</span>
           </div>
@@ -714,5 +707,5 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js" integrity="sha384-2zrRDgDHSYB/GN3nFW3fsZXoxEhKIr3N2h63Tc6DEOB9JJdFIu8xMJT2Cph/gBil" crossorigin="anonymous"></script>
 <!-- config is a plain script; if missing (404) the app just runs in guest mode -->
 <script src="js/supabase-config.js"></script>
-<script type="module" src="js/app.js?v=26"></script></body>
+<script type="module" src="js/app.js?v=27"></script></body>
 </html>

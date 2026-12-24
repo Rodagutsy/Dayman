@@ -940,6 +940,7 @@ export function renderSettings() {
   if (privacy) privacy.textContent = a && a.email
     ? 'Your history is saved to your account and shared between your devices.'
     : 'Your data stays on this device.';
+  $('#settings-signout').classList.toggle('hidden', !(a && a.email));
   var emailEl = $('#settings-account-email');
   var actionBtn = $('#btn-settings-account');
   if (a && a.email) {

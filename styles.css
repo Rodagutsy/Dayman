@@ -1266,6 +1266,7 @@ input[type=time] { width: 100%; min-height: 52px; background: var(--surface); bo
 #tg-body.center { justify-content: safe center }
 #gr-title, #tg-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .link.ghost { visibility: hidden }
+#btn-settings-signout { width: 100% }
 #gp-start.hidden, #tg-main.hidden, #tg-alt.hidden { display: none }
 #tg-body .task-name, .tg-q { text-wrap: balance }
 .g-kinds { margin-bottom: 22px }

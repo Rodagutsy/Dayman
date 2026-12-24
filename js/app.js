@@ -361,6 +361,16 @@ $('#btn-settings-account').addEventListener('click', function () {
   if (currentUser()) { initProfile(); show('profile'); return; }
   initSignin(); openSignin();
 });
+$('#btn-settings-signout').addEventListener('click', async function () {
+  if (!await ask({ title: 'Sign out?', text: 'Your data stays on this device.', yes: 'Sign out', no: 'Stay signed in' })) return;
+  await syncNow();
+  await stopAlerts();
+  await signOut();
+  resetIdentity();
+  toast('Signed out');
+  renderSettings();
+  goPlan();
+});
 $('#btn-settings-clear').addEventListener('click', async function () {
   if (!await ask({ title: 'Clear all data?', text: 'Your history, badges and settings will be removed from this device.', yes: 'Clear all data', no: 'Keep my data', danger: true })) return;
   try { clearAppData(); } catch (e) {}
@@ -750,17 +760,6 @@ function wireProfile() {
   $('#btn-profile-export').addEventListener('click', function () {
     exportData();
     toast('Data exported');
-  });
-  // sign out
-  $('#btn-profile-logout').addEventListener('click', async function () {
-    if (!await ask({ title: 'Sign out?', text: 'Your data stays on this device.', yes: 'Sign out', no: 'Stay signed in' })) return;
-    await syncNow();
-    await stopAlerts();
-    await signOut();
-    resetIdentity();
-    toast('Signed out');
-    renderSettings();
-    goPlan();
   });
   // delete
   $('#btn-profile-delete').addEventListener('click', async function () {
