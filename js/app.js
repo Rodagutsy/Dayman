@@ -885,6 +885,22 @@ readInvite();
 
 // ---- service worker ----
 if ('serviceWorker' in navigator) {
+  // A new version was just saved: start it now, but never in the middle of
+  // something. Usually this happens while the splash is still showing.
+  var _updating = !!navigator.serviceWorker.controller, _newVersion = false;
+  var switchVersion = function () {
+    if (!_newVersion) return;
+    var own = getSession(), screen = document.body.dataset.screen;
+    if ((own && !own.finished) || LS.get('together', null)) return;
+    var starting = performance.now() < 5000 && !document.body.dataset.booted;
+    var idle = document.visibilityState === 'hidden' && ['plan', 'progress', 'groups', 'rewards', 'settings'].indexOf(screen) >= 0;
+    if (starting || idle) { _newVersion = false; location.reload(); }
+  };
+  navigator.serviceWorker.addEventListener('controllerchange', function () {
+    if (!_updating) { _updating = true; return; } // the very first visit
+    _newVersion = true; switchVersion();
+  });
+  document.addEventListener('visibilitychange', switchVersion);
   window.addEventListener('load', function () {
     // The SW's activate handler prunes old caches; just register here.
     navigator.serviceWorker.register('sw.js').then(function (reg) {
