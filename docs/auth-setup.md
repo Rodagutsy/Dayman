@@ -1,7 +1,7 @@
 # Auth setup (Supabase)
 
-Dayman uses **password** sign-in through Supabase Auth. There is no OTP, magic
-link, or social login.
+Dayman uses **password** sign-in through Supabase Auth. New accounts
+are confirmed with a 6 number code sent by email.
 
 ## 1. Keys
 
@@ -29,10 +29,8 @@ New accounts must confirm their email address before the app grants a session.
    - `https://<your-domain>`
    - `https://<your-domain>/`
 
-With confirmation on, `signUp()` returns `{ needsConfirm: true }` with no
-session. The UI then shows "check your inbox" with a **Resend email** button
-(`resendConfirmation()`), and the congratulations screen appears on the first
-sign-in after the address is confirmed.
+With confirmation on, the app shows the code screen after sign-up (`js/otp.js`).
+The sixth number verifies the code and logs the person in.
 
 If you want to skip email entirely (local testing), turn **Confirm email** off —
 signup then returns a session immediately and the congratulations screen shows
@@ -40,9 +38,16 @@ right away.
 
 ## 3. Email template
 
-The default Supabase template is fine. The only requirement is that the
-confirmation link points back at a **Redirect URL** listed above so the user
-lands in the app.
+Connect your own SMTP service first (**Authentication -> Emails -> SMTP
+Settings**). Then, in the **Confirm sign up** template, send the code and no link:
+
+```html
+<h2>Your Dayman code</h2>
+<p style="font-size:32px;font-weight:bold;letter-spacing:6px">{{ .Token }}</p>
+<p>Enter it in the app to finish signing up.</p>
+```
+
+Keep **Email OTP length** at 6, because the code screen has six boxes.
 
 ## 4. What the app does with the account
 

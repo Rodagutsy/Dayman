@@ -1315,3 +1315,18 @@ input[type=time] { width: 100%; min-height: 52px; background: var(--surface); bo
 .gm-name i:empty, .rs i:empty, .tag:empty { display: none }
 #screen-group .dock.hidden { display: none }
 .rep { border-top: 0; padding-top: 0 }
+
+/* ================================================================ EMAIL CODE */
+.otp { position: relative }
+#otp-boxes { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px }
+#otp-boxes i {
+  display: grid; place-items: center; height: 60px; border: 2px solid var(--line); border-bottom-width: 4px; border-radius: 14px;
+  background: var(--surface); font-style: normal; font-size: 26px; font-weight: 800; color: var(--ink);
+}
+#screen-otp .otp:focus-within #otp-boxes i.on { border-color: var(--accent) }
+#otp-boxes.busy { opacity: .5 }
+/* one real field over the boxes, so pasting and the phone's code suggestion work */
+#otp-input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; opacity: 0; font-size: 16px }
+#screen-otp .body > * { flex-shrink: 0 }
+#screen-otp .onb-err { min-height: 20px; margin: 12px 0 0 }
+#otp-again:disabled { color: var(--ink-3) }

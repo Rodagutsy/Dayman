@@ -1,5 +1,5 @@
 /* Dayman service worker — cache the shell, serve offline. */
-var CACHE = 'dayman-v27';
+var CACHE = 'dayman-v28';
 var SHELL = [
   './',
   './index.html',
@@ -28,6 +28,7 @@ var SHELL = [
   './js/together.js',
   './js/ask.js',
   './js/password.js',
+  './js/otp.js',
   './js/purpose.js',
   './manifest.json',
   './icons/icon-192.png',

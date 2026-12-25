@@ -33,7 +33,7 @@ export async function initAuth() {
   return _user;
 }
 
-// Re-read the session after the user clicks their confirmation link.
+// Re-read the session.
 export async function refreshSession() {
   var sb = getClient();
   if (!sb) return null;
@@ -54,7 +54,7 @@ function plain(e) {
   console.warn('Auth:', m);
   if (/database error/i.test(m)) return 'We could not create your account. The problem is on our side. Please try again later.';
   if (/invalid login/i.test(m)) return 'That email or password is not right.';
-  if (/not confirmed/i.test(m)) return 'Confirm your email first. The link is in your inbox.';
+  if (/token has expired|invalid.*(token|otp)|(token|otp).*invalid/i.test(m)) return 'That code is wrong or has expired.';
   if (/already registered/i.test(m)) return 'That email already has an account. Log in instead.';
   if (/rate limit|security purposes/i.test(m)) return 'Too many tries. Wait a few minutes, then try again.';
   if (/not authorized|sending .*email/i.test(m)) return 'We could not send the email. Please try again later.';
@@ -64,8 +64,8 @@ function plain(e) {
 }
 
 /* Password signup. When the project requires email confirmation Supabase
-   returns no session, so we report needsConfirm and let the UI ask the user to
-   check their inbox. A brand-new account is the only path to a congratulations
+   returns no session, so we report needsConfirm and the UI asks for the code
+   from the email (js/otp.js). A brand-new account is the only path to a congratulations
    page — Supabase returns an identity-less user for an email that exists. */
 export async function signUp(email, password, name) {
   var sb = getClient();
@@ -89,6 +89,19 @@ export async function signUp(email, password, name) {
   } catch (e) { return { error: plain(e) }; }
 }
 
+export async function verifyCode(email, code) {
+  var sb = getClient();
+  if (!sb) return { error: 'You need to be online for this.', offline: true };
+  try {
+    var res = await sb.auth.verifyOtp({ email: email, token: code, type: 'email' });
+    if (res.error) return { error: plain(res.error), offline: /fetch|network/i.test(res.error.message || '') };
+    _user = res.data.user;
+    LS.set('account', { email: _user.email, status: 'active', savedAt: Date.now() });
+    notify();
+    return { ok: true };
+  } catch (e) { return { error: plain(e), offline: true }; }
+}
+
 export async function resendConfirmation(email) {
   var sb = getClient();
   if (!sb) return { error: 'Supabase not configured' };
@@ -104,6 +117,7 @@ export async function signIn(email, password) {
   if (!sb) return { error: 'Supabase not configured' };
   try {
     var res = await sb.auth.signInWithPassword({ email: email, password: password });
+    if (res.error && /not confirmed/i.test(res.error.message || '')) return { needsConfirm: true };
     if (res.error) return { error: plain(res.error) };
     _user = res.data.user;
     LS.set('account', { email: email, status: 'active', savedAt: Date.now() });

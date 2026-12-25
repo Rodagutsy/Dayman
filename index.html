@@ -539,6 +539,19 @@
     </div>
   </section>
 
+  <!-- ============ CODE FROM THE EMAIL ============ -->
+  <section class="screen hidden" id="screen-otp" data-screen="otp">
+    <header class="top"><button class="link" id="otp-back" type="button">Back</button><span>&nbsp;</span><span class="link ghost">Back</span></header>
+    <div class="body">
+      <h1 class="tg-q">Enter the code</h1>
+      <p class="rs-lead">We sent it to <b id="otp-to"></b></p>
+      <div class="otp"><div id="otp-boxes" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <input id="otp-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" aria-label="Six number code"></div>
+      <p class="onb-err" id="otp-err" role="alert"></p>
+      <button class="link wide" id="otp-again" type="button">Send a new code</button>
+    </div>
+  </section>
+
   <!-- ============ FORGOT PASSWORD ============ -->
   <section class="screen hidden" id="screen-reset" data-screen="reset">
     <header class="top"><button class="link" id="rs-back" type="button">Back</button><div class="top-title">Reset password</div><span class="link ghost">Back</span></header>
@@ -707,5 +720,5 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js" integrity="sha384-2zrRDgDHSYB/GN3nFW3fsZXoxEhKIr3N2h63Tc6DEOB9JJdFIu8xMJT2Cph/gBil" crossorigin="anonymous"></script>
 <!-- config is a plain script; if missing (404) the app just runs in guest mode -->
 <script src="js/supabase-config.js"></script>
-<script type="module" src="js/app.js?v=27"></script></body>
+<script type="module" src="js/app.js?v=28"></script></body>
 </html>

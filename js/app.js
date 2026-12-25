@@ -27,6 +27,7 @@ import { syncNow, exportData } from './sync.js';
 import { syncLeaderboard } from './leaderboard.js';
 import { stopAlerts } from './notify.js';
 import { ask } from './ask.js';
+import { initCode, openCode, continueCode } from './otp.js';
 import { initPassword, continueRecovery } from './password.js';
 import { setTogetherNav, resumeTogether } from './together.js';
 import { setGroupNav, openGroups, openInvite, openCreate, readInvite, hasInvite, continueInvite, checkGroups } from './groups.js';
@@ -543,10 +544,11 @@ function wireAuthForm(prefix, onSuccess) {
     this.disabled = false; this.textContent = 'Create account';
     if (res.error) { errEl.textContent = res.error; errEl.classList.remove('hidden'); return; }
     if (res.needsConfirm) {
-      // No session yet: Supabase emails a confirmation link first. Remember the
-      // sign-up, so the welcome page appears at the first login after it.
+      // No session yet: the code from the email comes first. Remember the
+      // sign-up, so the welcome page appears after it.
       LS.set('newAccount', (res.email || email).toLowerCase());
-      showConfirmNotice(prefix, res.email || email);
+      if (pwInput) pwInput.value = '';
+      openCode(res.email || email, prefix);
       return;
     }
     await syncNow();
@@ -569,28 +571,18 @@ function wireAuthForm(prefix, onSuccess) {
     if (emailInput) emailInput.disabled = false;
     if (pwInput) pwInput.disabled = false;
     this.disabled = false; this.textContent = 'Log in';
+    if (res.needsConfirm) { // signed up earlier, but never entered the code
+      if (pwInput) pwInput.value = '';
+      LS.set('newAccount', email.toLowerCase());
+      openCode(email, prefix);
+      var sent = await resendConfirmation(email);
+      if (sent.error) toast(sent.error);
+      return;
+    }
     if (res.error) { errEl.textContent = res.error; errEl.classList.remove('hidden'); return; }
     await syncNow();
     await ensureIdentity();
     onSuccess('login', email);
-  });
-}
-
-// "Check your inbox" state for a signup that still needs email confirmation.
-function showConfirmNotice(prefix, email) {
-  var errEl = $('#' + prefix + 'signup-err');
-  if (!errEl) return;
-  errEl.classList.remove('hidden');
-  errEl.innerHTML = 'Check <strong>' + (email || 'your inbox') + '</strong> for the confirmation link, ' +
-    'then log in. <button type="button" class="linkbtn" id="' + prefix + 'resend">Resend email</button>';
-  var btn = document.getElementById(prefix + 'resend');
-  if (!btn) return;
-  btn.addEventListener('click', async function () {
-    this.disabled = true; this.textContent = 'Sending...';
-    var res = await resendConfirmation(email);
-    this.disabled = false;
-    this.textContent = res.error ? 'Try again' : 'Sent!';
-    if (!res.error) toast('Confirmation email sent');
   });
 }
 
@@ -641,6 +633,12 @@ $('#welcome-plan').addEventListener('click', function () {
   $('#tasks-input').focus();
 });
 
+// Where each form leads once the person is in.
+function loggedIn(prefix, how, email) {
+  if (prefix === 'onb-') LS.set('onboarded', true);
+  afterLogin(how, email, prefix === 'onb-' ? goPlan : function () { renderSettings(); show('settings'); });
+}
+
 // ---- onboarding (first boot) ----
 var _onbWired = false;
 function openOnboarding() {
@@ -651,10 +649,7 @@ function openOnboarding() {
 function initOnboarding() {
   if (_onbWired) { openOnboarding(); return; }
   _onbWired = true;
-  wireAuthForm('onb-', function (how, email) {
-    LS.set('onboarded', true);
-    afterLogin(how, email, goPlan);
-  });
+  wireAuthForm('onb-', function (how, email) { loggedIn('onb-', how, email); });
   $('#onb-guest').addEventListener('click', continueAsGuest);
   openOnboarding();
 }
@@ -669,9 +664,7 @@ function openSignin() {
 function initSignin() {
   if (_siWired) return;
   _siWired = true;
-  wireAuthForm('si-', function (how, email) {
-    afterLogin(how, email, function () { renderSettings(); show('settings'); });
-  });
+  wireAuthForm('si-', function (how, email) { loggedIn('si-', how, email); });
   $('#si-back').addEventListener('click', function () {
     if (hasInvite()) { openInvite(); return; }
     if (LS.get('afterSignIn', null)) { LS.set('afterSignIn', null); openGroups(); return; }
@@ -814,6 +807,15 @@ setGroupNav({
     if (tab === 'login') $('#si-tab-login').click();
   }
 });
+initCode({
+  show: show,
+  done: async function (prefix, email) {
+    await syncNow();
+    await ensureIdentity();
+    loggedIn(prefix, 'signup', email);
+  },
+  back: function (prefix) { if (prefix === 'onb-') initOnboarding(); else { initSignin(); openSignin(); } }
+});
 initPassword({
   show: show,
   plan: function () { ensureIdentity().then(function () { paintIdentity(); syncNow(); goPlan(); }); },
@@ -846,6 +848,7 @@ readInvite();
     await ensureIdentity();
     checkGroups();
     if (continueRecovery()) return;
+    if (continueCode()) return;
     if (await resumeTogether()) return;
     if (hasInvite()) {
       paintIdentity();
@@ -869,6 +872,7 @@ readInvite();
       await ensureIdentity();
       paintIdentity();
       if (continueRecovery()) return;
+    if (continueCode()) return;
       if (await resumeTogether()) return;
       planAlerts();
     });
