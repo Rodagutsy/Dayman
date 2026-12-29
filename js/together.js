@@ -14,6 +14,7 @@ import { syncNow } from './sync.js';
 import { syncLeaderboard } from './leaderboard.js';
 import { ask } from './ask.js';
 import { words } from './purpose.js';
+import { talkLink, openTalk } from './talk.js';
 import { call, say, face, faceStack, openGroup, saveStudy } from './groups.js';
 
 var TECH = { pomodoro: 'Pomodoro', '5217': '52/17', deep: 'Deep blocks' };
@@ -414,13 +415,21 @@ async function openResult(id) {
   _nav.show('group-result');
   $('#gr-body').innerHTML = '<p class="empty">Loading...</p>';
   var res = await call('session_page', { p_session: id });
+  if (document.body.dataset.screen !== 'group-result') return;
   if (res.error) { $('#gr-body').innerHTML = '<p class="empty">' + say(res.error) + '</p>'; return; }
   var s = _shown = res.data; s.at = now();
   $('#gr-title').textContent = dayWord(local(s.start, s));
+  paintShown(null);
+  var all = await call('group_lessons', { p_group: s.group }); // how many replies each line has
+  if (!all.error && _shown === s && document.body.dataset.screen === 'group-result') paintShown(all.data.filter(function (l) { return l.session === s.id; }));
+}
+function paintShown(talks) {
+  var s = _shown;
   $('#gr-body').innerHTML = s.members.slice().sort(function (a, b) { return b.minutes - a.minutes; }).map(function (m) {
       var n = m.blocks.length, tag = !n ? 'Did not come' : m.result === 'finished' ? 'Finished' : m.result === 'still' ? 'Still on it' : '';
-      return '<div class="rs">' + face(m.name.charAt(0).toUpperCase(), '') + '<div><div class="rt"><b>' + esc(m.name) + (m.me ? ' (you)' : '') + '</b><span class="tag' + (tag === 'Finished' ? ' ok' : '') + '">' + tag + '</span></div><i>' +
-        esc(m.focus) + '</i>' + (m.learned ? '<p>' + esc(m.learned) + '</p>' : '') + '</div></div>';
+      var l = (talks || []).filter(function (x) { return x.about === m.id; })[0], el = l ? 'button' : 'div';
+      return '<' + el + ' class="rs' + (l ? ' tk-line" type="button" data-talk="' + esc(l.session + ':' + l.about) : '') + '">' + face(m.name.charAt(0).toUpperCase(), '') + '<div><div class="rt"><b>' + esc(m.name) + (m.me ? ' (you)' : '') + '</b><span class="tag' + (tag === 'Finished' ? ' ok' : '') + '">' + tag + '</span></div><i>' +
+        esc(m.focus) + '</i>' + (m.learned ? '<p>' + esc(m.learned) + '</p>' : '') + (l ? talkLink(l, s.kind) : '') + '</div></' + el + '>';
     }).join('');
 }
 
@@ -440,7 +449,7 @@ export async function resumeTogether() {
 
 // ---------------------------------------------------------------- dictation for one line
 var _rec = null;
-function stopMic() { if (_rec) { try { _rec.stop(); } catch (e) {} _rec = null; } $$('[data-mic]').forEach(function (b) { b.classList.remove('on'); }); }
+export function stopMic() { if (_rec) { try { _rec.stop(); } catch (e) {} _rec = null; } $$('[data-mic]').forEach(function (b) { b.classList.remove('on'); }); }
 function mic(btn) {
   if (_rec) { stopMic(); return; }
   var box = $(btn.dataset.mic), base = box.value.trim();
@@ -487,6 +496,7 @@ $('#fn-result').addEventListener('click', function (e) { var c = e.target.closes
 $('#fn-save').addEventListener('click', function () { finish(false); });
 $('#fn-skip').addEventListener('click', function () { finish(true); });
 $('#gr-close').addEventListener('click', function () { if (_shown) openGroup(_shown.group); else _nav.plan(); });
+$('#gr-body').addEventListener('click', function (e) { var b = e.target.closest('[data-talk]'), s = _shown; if (b) openTalk(b.dataset.talk, function () { openResult(s.id); }); });
 $('#gr-next').addEventListener('click', function () { if (_shown) openPlan({ id: _shown.group }); });
 $$('[data-mic]').forEach(function (b) { b.addEventListener('click', function () { mic(b); }); });
 document.addEventListener('visibilitychange', function () {

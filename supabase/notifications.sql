@@ -104,7 +104,7 @@ grant select, update on public.push_config to service_role;
 -- very first run, so that it can create its keys).
 select cron.schedule('dayman-alerts', '* * * * *', $$
   select net.http_post(
-    url := 'https://lhxnoljopinkshtwqdws.supabase.co/functions/v1/send-alerts',
+    url := 'https://lhxnoljopinkshtwqdws.supabase.co/functions/v1/rapid-function',
     headers := jsonb_build_object('Content-Type', 'application/json',
                                   'x-cron-secret', (select cron_secret from public.push_config where id = 1)),
     body := '{}'::jsonb)

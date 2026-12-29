@@ -30,6 +30,8 @@ import { ask } from './ask.js';
 import { initCode, openCode, continueCode } from './otp.js';
 import { initPassword, continueRecovery } from './password.js';
 import { setTogetherNav, resumeTogether } from './together.js';
+import { setTalkNav } from './talk.js';
+import { setRoundNav } from './rounds.js';
 import { setGroupNav, openGroups, openInvite, openCreate, readInvite, hasInvite, continueInvite, checkGroups } from './groups.js';
 import { displayName, avatarInitial, setDisplayName, onIdentityChange, ensureIdentity, resetIdentity } from './identity.js';
 
@@ -830,6 +832,8 @@ setTogetherNav({
   },
   plan: function () { goPlan(); }
 });
+setRoundNav({ show: show });
+setTalkNav({ show: show, plan: function () { goPlan(); } });
 readInvite();
 
 // ---- splash → boot ----

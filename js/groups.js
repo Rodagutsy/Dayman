@@ -8,6 +8,8 @@ import { getSession, history } from './state.js';
 import { ask } from './ask.js';
 import { words } from './purpose.js';
 import { sessionCard, sessionAction, readSessions } from './together.js';
+import { talkRow, openLessons } from './talk.js';
+import { roundRow, openRounds } from './rounds.js';
 
 // Provided by app.js: show(screen), signIn(tab), plan()
 var _nav = {};
@@ -29,6 +31,15 @@ var SAY = {
   started: 'This session has already started.',
   no_session: 'This session was cancelled.',
   not_in: 'Say what you will focus on first.',
+  no_lesson: 'This was removed.',
+  no_text: 'Write something first.',
+  no_round: 'This question was deleted.',
+  no_question: 'Type your question or add a photo.',
+  time_up: 'Time is up.',
+  your_question: 'This is your own question.',
+  not_yours: 'Only the person who asked can do that.',
+  enough_today: 'Your group has dropped enough questions for today.',
+  slow_down: 'You have sent a lot of messages. Wait a few minutes.',
   offline: 'You are offline. Try again when you have a connection.'
 };
 
@@ -231,7 +242,7 @@ export async function openGroup(id) {
   }, 20000);
 }
 async function refreshGroup(id) {
-  var both = await Promise.all([call('group_page', { p_group: id }), call('group_sessions', { p_group: id })]), res = both[0];
+  var both = await Promise.all([call('group_page', { p_group: id }), call('group_sessions', { p_group: id }), call('group_lessons', { p_group: id }), call('group_rounds', { p_group: id })]), res = both[0];
   if (document.body.dataset.screen !== 'group') return;
   if (res.error === 'not_member') { toast(say(res.error)); LS.set(key('page:' + id), null); openGroups(); return; }
   if (res.error) {
@@ -240,6 +251,8 @@ async function refreshGroup(id) {
   }
   _group = res.data; _group.at = now();
   _group.sessions = both[1].error ? null : readSessions(both[1].data); // null: sessions are not set up
+  _group.lessons = both[2].error ? null : both[2].data;
+  _group.rounds = both[3].error ? null : both[3].data;
   LS.set(key('page:' + id), _group);
   if (!LS.get(key('active'), false)) joined(); // joined on another phone
   paintGroup(null);
@@ -255,7 +268,7 @@ function paintGroup(staleAt) {
   var ses = staleAt ? null : g.sessions;
   var start = $('#gp-start');
   start.parentNode.classList.toggle('hidden', !!ses); // the card has the one button this page needs
-  var html = stale(staleAt) + (ses ? sessionCard(ses) : '') + '<div class="g-goal"><div class="budget-line"><span>This week, together</span><span>' +
+  var html = stale(staleAt) + (ses ? sessionCard(ses) + roundRow(g) + talkRow(g.lessons, ses.kind) : '') + '<div class="g-goal"><div class="budget-line"><span>This week, together</span><span>' +
     hoursOf(total) + ' of ' + (goal / 60) + 'h</span></div><div class="track"><div class="fill" style="width:' +
     Math.min(100, Math.round(total / goal * 100)) + '%"></div></div></div>';
   html += ms.map(function (m) {
@@ -271,7 +284,7 @@ function paintGroup(staleAt) {
   html += '<button class="link wide" type="button" data-act="options" aria-expanded="' + _options + '">' + (_options ? 'Close' : 'More') + '</button>';
   if (_options) {
     html += '<div class="tmenu g-options">' + (ses && (ses.next || []).length ? '<button type="button" data-ses="plan">Plan another session</button>' : '') +
-      (ses && ses.last ? '<button type="button" data-ses="last">Last session</button>' : '') +
+      (ses && ses.last && !(g.lessons || []).length ? '<button type="button" data-ses="last">Last session</button>' : '') +
       (g.last_week ? '<button type="button" data-act="week">Last week</button>' : '') + (g.owner ? '<button type="button" data-act="edit">Edit group</button>' +
       '<button type="button" data-act="code">Get a new link</button>' : '') +
       (ses && (ses.next || []).length && ses.next[0].can_cancel ? '<button type="button" data-ses="cancel">Cancel next session</button>' : '') +
@@ -283,6 +296,8 @@ async function groupAction(act) {
   var g = _group, res;
   if (act === 'invite') { _nav.show('group-invite'); paintInvite(g); }
   else if (act === 'week') openWeek(g.id);
+  else if (act === 'lessons') openLessons(g);
+  else if (act === 'rounds') openRounds(g);
   else if (act === 'options') { _options = !_options; paintGroup(null); }
   else if (act === 'edit') openForm(g);
   else if (act === 'code') {
