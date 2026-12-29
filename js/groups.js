@@ -10,6 +10,8 @@ import { words } from './purpose.js';
 import { sessionCard, sessionAction, readSessions } from './together.js';
 import { talkRow, openLessons } from './talk.js';
 import { roundRow, openRounds } from './rounds.js';
+import { askNotify } from './platform.js';
+import { registerDevice } from './notify.js';
 
 // Provided by app.js: show(screen), signIn(tab), plan()
 var _nav = {};
@@ -39,6 +41,8 @@ var SAY = {
   your_question: 'This is your own question.',
   not_yours: 'Only the person who asked can do that.',
   enough_today: 'Your group has dropped enough questions for today.',
+  declined: 'The admin did not let you in.',
+  they_max: 'They are already in 5 groups.',
   slow_down: 'You have sent a lot of messages. Wait a few minutes.',
   offline: 'You are offline. Try again when you have a connection.'
 };
@@ -121,6 +125,8 @@ function openForm(group) {
   $('#g-save').textContent = group ? 'Save' : 'Create group';
   $('#g-name').value = group ? group.name : '';
   $('#g-err').classList.add('hidden');
+  $('#g-approve-box').classList.toggle('hidden', !(group && group.gate));
+  $('#g-approve').setAttribute('aria-checked', group && group.gate && group.gate.approve ? 'true' : 'false');
   paintGoal();
   _nav.show('group-new');
 }
@@ -142,6 +148,8 @@ async function saveForm() {
     var set = await call('set_group_kind', { p_group: _editing ? _editing.id : res.data.id, p_kind: _kind });
     if (set.error === 'offline') toast('The group type was not saved. You can set it under More, Edit group.');
   }
+  var sw = $('#g-approve').getAttribute('aria-checked') === 'true';
+  if (!res.error && _editing && _editing.gate && _editing.gate.approve !== sw) res = await call('set_group_gate', { p_group: _editing.id, p_on: sw });
   btn.disabled = false;
   if (res.error) { err.textContent = say(res.error); err.classList.remove('hidden'); return; }
   if (!_editing) res.data.kind = _kind;
@@ -162,6 +170,7 @@ function paintInvite(group) {
   $('#gi-title').textContent = group.name;
   $('#gi-text').textContent = inviteText();
   $('#gi-link').textContent = linkFor(group.code);
+  $('#gi-new').classList.toggle('hidden', !group.owner);
 }
 function shareWhatsApp() {
   window.open('https://wa.me/?text=' + encodeURIComponent(inviteText() + '\n' + linkFor(_invite.code)), '_blank', 'noopener');
@@ -189,7 +198,7 @@ export async function openInvite() {
   var code = LS.get('invite', null), body = $('#gj-body'), join = $('#gj-join'), login = $('#gj-login');
   _nav.show('group-join');
   body.innerHTML = '<p class="empty">Opening your invitation...</p>';
-  join.classList.add('hidden'); login.classList.add('hidden');
+  join.classList.add('hidden'); login.classList.add('hidden'); $('#gj-skip').textContent = 'Not now';
   var res = await call('group_preview', { p_code: code });
   if (res.error || !res.data) {
     body.innerHTML = '<h1></h1>';
@@ -214,10 +223,17 @@ async function acceptInvite() {
   btn.disabled = false;
   if (res.error) {
     toast(say(res.error));
-    if (['expired', 'full', 'too_many_groups'].indexOf(res.error) >= 0) { LS.set('invite', null); openGroups(); }
+    if (['expired', 'full', 'too_many_groups', 'declined'].indexOf(res.error) >= 0) { LS.set('invite', null); openGroups(); }
     return;
   }
   LS.set('invite', null);
+  if (res.data.pending) { // the person who runs the group decides
+    $('#gj-body').innerHTML = '<div class="g-big">' + PEOPLE + '</div><h1>Waiting for ' + esc(res.data.name) + '</h1><p class="g-lead">You will get an alert when they let you in.</p>';
+    $('#gj-join').classList.add('hidden'); $('#gj-login').classList.add('hidden');
+    $('#gj-skip').textContent = 'Done';
+    askNotify().then(registerDevice);
+    return;
+  }
   joined();
   toast('You joined ' + res.data.name);
   openGroup(res.data.id);
@@ -253,6 +269,11 @@ async function refreshGroup(id) {
   _group.sessions = both[1].error ? null : readSessions(both[1].data); // null: sessions are not set up
   _group.lessons = both[2].error ? null : both[2].data;
   _group.rounds = both[3].error ? null : both[3].data;
+  if (_group.owner) { // who is waiting, and the approval switch
+    var gate = await call('group_gate', { p_group: id });
+    if (document.body.dataset.screen !== 'group' || _group.id !== id) return;
+    _group.gate = gate.error ? null : gate.data;
+  }
   LS.set(key('page:' + id), _group);
   if (!LS.get(key('active'), false)) joined(); // joined on another phone
   paintGroup(null);
@@ -268,7 +289,7 @@ function paintGroup(staleAt) {
   var ses = staleAt ? null : g.sessions;
   var start = $('#gp-start');
   start.parentNode.classList.toggle('hidden', !!ses); // the card has the one button this page needs
-  var html = stale(staleAt) + (ses ? sessionCard(ses) + roundRow(g) + talkRow(g.lessons, ses.kind) : '') + '<div class="g-goal"><div class="budget-line"><span>This week, together</span><span>' +
+  var html = stale(staleAt) + (staleAt ? '' : waiting(g)) + (ses ? sessionCard(ses) + roundRow(g) + talkRow(g.lessons, ses.kind) : '') + '<div class="g-goal"><div class="budget-line"><span>This week, together</span><span>' +
     hoursOf(total) + ' of ' + (goal / 60) + 'h</span></div><div class="track"><div class="fill" style="width:' +
     Math.min(100, Math.round(total / goal * 100)) + '%"></div></div></div>';
   html += ms.map(function (m) {
@@ -285,12 +306,24 @@ function paintGroup(staleAt) {
   if (_options) {
     html += '<div class="tmenu g-options">' + (ses && (ses.next || []).length ? '<button type="button" data-ses="plan">Plan another session</button>' : '') +
       (ses && ses.last && !(g.lessons || []).length ? '<button type="button" data-ses="last">Last session</button>' : '') +
-      (g.last_week ? '<button type="button" data-act="week">Last week</button>' : '') + (g.owner ? '<button type="button" data-act="edit">Edit group</button>' +
-      '<button type="button" data-act="code">Get a new link</button>' : '') +
+      (g.last_week ? '<button type="button" data-act="week">Last week</button>' : '') + (g.owner ? '<button type="button" data-act="edit">Edit group</button>' : '') +
       (ses && (ses.next || []).length && ses.next[0].can_cancel ? '<button type="button" data-ses="cancel">Cancel next session</button>' : '') +
       '<button type="button" class="del" data-act="leave">Leave group</button></div>';
   }
   $('#gp-body').innerHTML = html;
+}
+function waiting(g) {
+  return ((g.gate || {}).waiting || []).map(function (w) {
+    return '<div class="g-ask">' + face(w.name.charAt(0).toUpperCase(), '') + '<p><b>' + esc(w.name) + '</b> wants to join' + (w.removed ? ' again' : '') + '</p>' +
+      '<button class="link" type="button" data-no="' + esc(w.id) + '">No</button><button class="btn primary" type="button" data-yes="' + esc(w.id) + '">Accept</button></div>';
+  }).join('');
+}
+async function answer(id, ok) {
+  var g = _group, w = g.gate.waiting.filter(function (x) { return x.id === id; })[0];
+  if (!w || !ok && !await ask({ title: 'Say no to ' + w.name + '?', text: 'They can ask again after a week.', yes: 'Say no', no: 'Go back', danger: true })) return;
+  var res = await call('answer_request', { p_group: g.id, p_user: id, p_ok: ok });
+  toast(res.error ? say(res.error) : ok ? w.name + ' is in' : 'Done');
+  refreshGroup(g.id);
 }
 async function groupAction(act) {
   var g = _group, res;
@@ -304,7 +337,7 @@ async function groupAction(act) {
     if (!await ask({ title: 'Get a new link?', text: 'The old link will stop working.', yes: 'Get a new link', no: 'Keep the old one' })) return;
     res = await call('new_group_code', { p_group: g.id });
     if (res.error) { toast(say(res.error)); return; }
-    g.code = res.data; _nav.show('group-invite'); paintInvite(g);
+    g.code = res.data; _nav.show('group-invite'); paintInvite(g); toast('This is the new link');
   } else if (act === 'leave') {
     if (!await ask({ title: 'Leave ' + g.name + '?', text: 'You will need the link to join again.', yes: 'Leave group', no: 'Stay', danger: true })) return;
     res = await call('leave_group', { p_group: g.id });
@@ -316,7 +349,7 @@ async function groupAction(act) {
 }
 async function removeMember(id) {
   var m = _group.members.filter(function (x) { return x.id === id; })[0];
-  if (!m || !await ask({ title: 'Remove ' + m.name + '?', text: 'They can join again if they still have the link.', yes: 'Remove', no: 'Keep them', danger: true })) return;
+  if (!m || !await ask({ title: 'Remove ' + m.name + '?', text: _group.gate ? 'They cannot come back unless you let them in.' : 'They can join again if they still have the link.', yes: 'Remove', no: 'Keep them', danger: true })) return;
   var res = await call('remove_member', { p_group: _group.id, p_user: id });
   if (res.error) toast(say(res.error));
   refreshGroup(_group.id);
@@ -430,6 +463,8 @@ $('#g-form-back').addEventListener('click', function () { if (_editing) openGrou
 $('#gi-done').addEventListener('click', function () { openGroup(_invite.id); });
 $('#gi-share').addEventListener('click', shareWhatsApp);
 $('#gi-copy').addEventListener('click', copyLink);
+$('#gi-new').addEventListener('click', function () { groupAction('code'); });
+$('#g-approve').addEventListener('click', function () { this.setAttribute('aria-checked', this.getAttribute('aria-checked') === 'true' ? 'false' : 'true'); });
 $('#gj-join').addEventListener('click', acceptInvite);
 $('#gj-login').addEventListener('click', function () { _nav.signIn('login'); });
 $('#gj-skip').addEventListener('click', function () { LS.set('invite', null); _nav.plan(); });
@@ -437,6 +472,8 @@ $('#gp-back').addEventListener('click', openGroups);
 $('#gp-invite').addEventListener('click', function () { if (_group) groupAction('invite'); });
 $('#gp-start').addEventListener('click', function () { if (_group && _group.sessions) sessionAction('plan', null, _group); else _nav.plan(); });
 $('#gp-body').addEventListener('click', function (e) {
+  var y = e.target.closest('[data-yes]'), n = e.target.closest('[data-no]');
+  if (y || n) { answer((y || n).dataset[y ? 'yes' : 'no'], !!y); return; }
   var r = e.target.closest('[data-remove]'), a = e.target.closest('[data-act]'), s = e.target.closest('[data-ses]');
   if (s) { sessionAction(s.dataset.ses, s.dataset.id, _group); return; }
   if (r) removeMember(r.dataset.remove); else if (a) groupAction(a.dataset.act);

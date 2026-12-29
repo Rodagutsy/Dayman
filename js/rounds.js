@@ -28,8 +28,9 @@ export function roundRow(g) {
 }
 
 // ---------------------------------------------------------------- the list and the ranking
-var _group = null, _tab = 'week', _tick = null;
+var _group = null, _tab = 'week', _tick = null, _older = [], _more = null;
 export async function openRounds(group) {
+  if (_group !== group) { _older = []; _more = null; }
   _group = group;
   _nav.show('group-rounds');
   paintList();
@@ -45,9 +46,27 @@ export async function openRounds(group) {
 async function loadList() {
   var g = _group, res = await call('group_rounds', { p_group: g.id });
   if (res.error || _group !== g || !on('group-rounds')) return;
+  if (_more !== null) _older = g.rounds.rounds.concat(_older); // what a new question pushes out stays on the screen
   g.rounds = res.data;
   paintList();
 }
+async function loadOlder(btn) {
+  var g = _group, all = every(), last = all[all.length - 1];
+  btn.disabled = true;
+  var res = await call('rounds_older', { p_group: g.id, p_round: last.id });
+  if (_group !== g) return;
+  if (res.error) { btn.disabled = false; toast(say(res.error)); return; }
+  _older = _older.concat(res.data.rounds); _more = res.data.more;
+  paintList();
+}
+function every() {
+  var top = _group.rounds.rounds, end = top.length ? top[top.length - 1].start : 0, have = {};
+  top.forEach(function (r) { have[r.id] = 1; });
+  return top.concat(_older.filter(function (r) { if (have[r.id] || r.start > end) return false; have[r.id] = 1; return true; }));
+}
+// A question this person missed, and has not tried or opened the answer of.
+function missed(r) { return r.done && !r.mine && !r.sent && !r.tried && (LS.get('shown', null) || []).indexOf(r.id) < 0; }
+function markShown(id) { LS.set('shown', [id].concat((LS.get('shown', null) || []).filter(function (x) { return x !== id; })).slice(0, 300)); }
 function paintList() {
   var d = _group.rounds, off = d.now - (d.at || (d.at = now())), rank = d[_tab], html = '';
   if (d.month.length || d.week.length) {
@@ -56,14 +75,16 @@ function paintList() {
         return '<div class="rk-p' + (p.me ? ' me' : '') + '"><span>' + p.place + '</span>' + face(p.name.charAt(0).toUpperCase(), '') + '<b>' + esc(p.name) + (p.me ? ' (you)' : '') + '</b><i>' + p.ok + ' of ' + p.n + '</i></div>';
       }).join('') : '<p class="empty">Nobody has a point yet.</p>') + '</div>';
   }
-  html += d.rounds.map(function (r) {
+  html += every().map(function (r) {
     var end = !r.done ? '<span class="tk-n new" data-ends="' + (r.ends - off) + '">' + mmss(r.ends - off - now()) + '</span>'
       : r.to_mark ? '<span class="tk-n new">' + r.to_mark + ' to mark</span>'
       : r.sent && r.correct !== null ? '<span class="rd-m">' + (r.correct ? '✅' : '❌') + '</span>'
+      : missed(r) ? '<span class="tk-n">Try it</span>'
       : '<span class="tk-n dim">' + (r.answered ? r.right + ' of ' + r.answered : '') + '</span>';
     return '<button class="rs tk-line rd-line" type="button" data-round="' + esc(r.id) + '">' + face(r.by.charAt(0).toUpperCase(), '') +
       '<div><b>' + (r.mine ? 'You' : esc(r.by)) + '</b><p>' + (esc(r.body) || 'Photo') + '</p></div>' + end + '</button>';
   }).join('');
+  if (_more === null ? d.more : _more) html += '<button class="link wide" type="button" data-older="1">Show older</button>';
   $('#rl-body').classList.toggle('g-mid', !html);
   $('#rl-body').innerHTML = html || '<h1>Drop a question</h1><p class="g-lead">Everyone answers before the time ends.</p>';
 }
@@ -128,9 +149,9 @@ async function drop() {
 }
 
 // ---------------------------------------------------------------- one question
-var _r = null, _off = 0, _clock = null, _busy = false, _pics = {}, _ver = 0;
+var _r = null, _hid = false, _off = 0, _clock = null, _busy = false, _pics = {}, _ver = 0;
 async function open(id, data) {
-  _r = null; _ver++;
+  _r = null; _hid = false; _ver++;
   clearInterval(_clock);
   $('#rd-title').textContent = ''; $('#rd-del').classList.add('ghost');
   $('#rd-body').innerHTML = '<p class="empty">Loading...</p>';
@@ -168,7 +189,9 @@ async function act(fn, args) {
   return true;
 }
 function paint(r) {
-  var old = _r, box = $('#rd-body'), ended = old && !old.done && r.done;
+  var old = _r, box = $('#rd-body'), ended = old && !old.done && r.done, was = _hid;
+  if (ended) markShown(r.id); // they were here when the time ended
+  _hid = missed(r);
   _r = r; _off = r.now - now();
   $('#rd-title').textContent = r.done ? (r.mine ? 'You' : r.by) : mmss(r.ends - r.now);
   $('#rd-title').classList.toggle('run', !r.done);
@@ -176,14 +199,15 @@ function paint(r) {
   if (ended) chime();
   dock(r);
   var strip = function (x) { return x && JSON.stringify(Object.assign({}, x, { now: 0 })); };
-  if (old && strip(old) === strip(r)) return;
+  if (old && was === _hid && strip(old) === strip(r)) return;
   // the question itself stays in place, so a photo being read does not jump
   if (!old || !$('#rd-q')) box.innerHTML = '<div id="rd-q">' + (r.had_photo ? '<div class="rd-pic" id="rd-pic">' + (r.photo ? '' : '<p class="empty">Photos are removed after 30 days.</p>') + '</div>' : '') +
     (r.body ? '<p class="rd-ask">' + esc(r.body) + '</p>' : '') + '</div><div id="rd-rest"></div>';
   if (!old && r.photo) picture(r.id);
   var html = '', list = r.answers || [], right = list.filter(function (a) { return a.correct; }).length;
   if (!r.done) html += '<p class="rd-count">' + (r.sent ? '<i>You said: <b>' + esc(r.sent) + '</b></i>' : '') + '<span>' + r.answered + ' of ' + r.people + ' answered</span></p>';
-  else html += '<h2 class="rd-res">' + (list.length ? right + ' of ' + list.length + ' got it' : 'Nobody answered') + '</h2>' + (r.answer ? '<p class="rd-key">Answer: <b>' + esc(r.answer) + '</b></p>' : '');
+  else if (_hid) { $('#rd-rest').innerHTML = '<h2 class="rd-res">Try it first</h2><button class="link rd-show" type="button" data-show="1">Show the answer</button>'; return; }
+  else html += (r.tried ? '<p class="rd-count"><i>You said: <b>' + esc(r.tried.body) + '</b></i>' + (r.tried.correct ? '<span class="rd-m">✅</span>' : '') + '</p>' : '') + '<h2 class="rd-res">' + (list.length ? right + ' of ' + list.length + ' got it' : 'Nobody answered') + '</h2>' + (r.answer ? '<p class="rd-key">Answer: <b>' + esc(r.answer) + '</b></p>' : '');
   html += list.map(function (a) {
     var m = r.mine ? '<span class="rd-marks"><button type="button" data-mark="1" data-u="' + esc(a.id) + '" aria-label="Right" aria-pressed="' + (a.correct === true) + '">✅</button><button type="button" data-mark="0" data-u="' + esc(a.id) + '" aria-label="Wrong" aria-pressed="' + (a.correct === false) + '">❌</button></span>'
       : '<span class="rd-m">' + (a.correct === null ? '' : a.correct ? '✅' : '❌') + '</span>';
@@ -206,19 +230,20 @@ async function picture(id) {
   else box.innerHTML = '<p class="empty">The picture did not load. Go back and open it again.</p>';
 }
 function dock(r) {
-  var mode = r.done ? 'talk' : r.mine || r.sent ? '' : 'answer', t = $('#rd-text');
+  var mode = _hid ? 'try' : r.done ? 'talk' : r.mine || r.sent ? '' : 'answer', t = $('#rd-text');
   $('#rd-dock').classList.toggle('hidden', !mode);
   if (t.dataset.mode !== mode) {
-    if (t.dataset.mode === 'answer' && mode === 'talk') t.value = ''; // a late answer is not a message
+    if (t.dataset.mode !== 'talk') t.value = ''; // a late answer is not a message
     t.dataset.mode = mode;
   }
-  t.placeholder = mode === 'answer' ? 'Your answer' : r.mine ? 'Explain it' : 'Ask why';
-  t.maxLength = mode === 'answer' ? 200 : 280;
+  t.placeholder = mode === 'answer' || mode === 'try' ? 'Your answer' : r.mine ? 'Explain it' : 'Ask why';
+  t.maxLength = mode === 'talk' ? 280 : 200;
 }
 async function send() {
   var t = $('#rd-text'), text = t.value.trim(), r = _r;
   if (!r || !text) { t.focus(); return; }
-  if (r.done) { if (await act('round_reply', { p_round: r.id, p_body: text })) t.value = ''; }
+  if (_hid) { if (await act('round_try', { p_round: r.id, p_body: text })) t.value = ''; }
+  else if (r.done) { if (await act('round_reply', { p_round: r.id, p_body: text })) t.value = ''; }
   else if (await act('round_answer', { p_round: r.id, p_body: text })) t.value = '';
   registerDevice();
 }
@@ -236,7 +261,8 @@ function zoom() {
 $('#rl-back').addEventListener('click', function () { openGroup(_group.id); });
 $('#rl-new').addEventListener('click', function () { askNotify().then(registerDevice); openNew(); });
 $('#rl-body').addEventListener('click', function (e) {
-  var t = e.target.closest('[data-tab]'), b = e.target.closest('[data-round]');
+  var t = e.target.closest('[data-tab]'), b = e.target.closest('[data-round]'), o = e.target.closest('[data-older]');
+  if (o) { loadOlder(o); return; }
   if (t) { _tab = t.dataset.tab; paintList(); } else if (b) open(b.dataset.round);
 });
 $('#rn-back').addEventListener('click', function () { stopMic(); openRounds(_group); });
@@ -254,6 +280,7 @@ $('#rd-del').addEventListener('click', async function () {
 $('#rd-body').addEventListener('click', async function (e) {
   var m = e.target.closest('[data-mark]'), d = e.target.closest('[data-del]');
   if (m) act('round_mark', { p_round: _r.id, p_user: m.dataset.u, p_ok: m.dataset.mark === '1' });
+  else if (e.target.closest('[data-show]')) { markShown(_r.id); paint(Object.assign({}, _r, { now: now() + _off })); }
   else if (e.target.closest('#rd-zoom')) zoom();
   else if (e.target.closest('[data-end]')) act('round_end', { p_round: _r.id });
   else if (d && await ask({ title: 'Delete this message?', text: 'Nobody in the group will see it again.', yes: 'Delete', no: 'Keep it', danger: true })) act('round_unreply', { p_id: +d.dataset.del });

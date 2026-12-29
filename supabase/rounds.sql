@@ -39,6 +39,17 @@ create table if not exists public.round_replies (
 );
 create index if not exists idx_round_replies on public.round_replies (round_id, id);
 create index if not exists idx_round_replies_user on public.round_replies (user_id, created_at);
+-- Answers given after the time, for practice. They never count in the ranking.
+create table if not exists public.round_tries (
+  round_id uuid not null references public.group_rounds(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  body text not null check (char_length(body) between 1 and 200),
+  correct boolean,
+  created_at timestamptz not null default clock_timestamp(),
+  primary key (round_id, user_id)
+);
+alter table public.round_tries enable row level security;
+revoke all on public.round_tries from anon, authenticated;
 alter table public.group_rounds enable row level security;
 alter table public.round_photos enable row level security;
 alter table public.round_answers enable row level security;
@@ -102,6 +113,7 @@ begin
     'people', (select count(*) from public.group_members where group_id = v.group_id and user_id <> v.user_id),
     'answered', (select count(*) from public.round_answers where round_id = v.id),
     'sent', (select body from public.round_answers where round_id = v.id and user_id = v_me),
+    'tried', (select jsonb_build_object('body', body, 'correct', correct) from public.round_tries where round_id = v.id and user_id = v_me),
     'answers', case when v_open then coalesce((select jsonb_agg(jsonb_build_object('id', a.user_id, 'me', a.user_id = v_me,
         'name', public.dm_name(a.user_id), 'body', a.body, 'correct', a.correct) order by a.created_at)
       from public.round_answers a where a.round_id = v.id), '[]'::jsonb) end,
@@ -111,24 +123,41 @@ begin
 end $$;
 
 -- ------------------------------------------------------------ what the app calls
+-- Forty at a time, newest first, from the last 30 days.
+create or replace function public.dm_round_list(p_group uuid, p_before timestamptz) returns jsonb
+language sql volatile security definer set search_path = '' as $$
+  with x as (
+    select r.id, public.dm_name(r.user_id) as by, r.user_id = auth.uid() as mine, left(r.body, 90) as body, r.has_photo as photo,
+           public.dm_ms(r.created_at) as start, public.dm_ms(r.ends_at) as ends, r.ends_at <= clock_timestamp() as done,
+           a.user_id is not null as sent, case when r.ends_at <= clock_timestamp() then a.correct end as correct,
+           exists (select 1 from public.round_tries t where t.round_id = r.id and t.user_id = auth.uid()) as tried,
+           (select count(*) from public.round_answers z where z.round_id = r.id) as answered,
+           case when r.ends_at <= clock_timestamp() then (select count(*) from public.round_answers z where z.round_id = r.id and z.correct) end as right,
+           case when r.user_id = auth.uid() then (select count(*) from public.round_answers z where z.round_id = r.id and z.correct is null) else 0 end as to_mark,
+           row_number() over (order by r.created_at desc, r.id) as i
+      from public.group_rounds r left join public.round_answers a on a.round_id = r.id and a.user_id = auth.uid()
+     where r.group_id = p_group and r.created_at > now() - interval '30 days' and (p_before is null or r.created_at < p_before)
+     order by r.created_at desc, r.id limit 41)
+  select jsonb_build_object('rounds', coalesce((select jsonb_agg(to_jsonb(x) - 'i' order by i) from x where i <= 40), '[]'::jsonb),
+                            'more', exists (select 1 from x where i = 41))
+$$;
+
 create or replace function public.group_rounds(p_group uuid) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
-declare v_me uuid := public.dm_me();
 begin
   perform public.dm_member(p_group);
   return jsonb_build_object('now', public.dm_ms(clock_timestamp()),
     'week', public.dm_rank(p_group, public.dm_week()::timestamp at time zone 'Africa/Lagos'),
-    'month', public.dm_rank(p_group, date_trunc('month', now() at time zone 'Africa/Lagos') at time zone 'Africa/Lagos'),
-    'rounds', coalesce((select jsonb_agg(to_jsonb(x) order by x.start desc) from (
-      select r.id, public.dm_name(r.user_id) as by, r.user_id = v_me as mine, left(r.body, 90) as body, r.has_photo as photo,
-             public.dm_ms(r.created_at) as start, public.dm_ms(r.ends_at) as ends, r.ends_at <= clock_timestamp() as done,
-             a.user_id is not null as sent, case when r.ends_at <= clock_timestamp() then a.correct end as correct,
-             (select count(*) from public.round_answers z where z.round_id = r.id) as answered,
-             case when r.ends_at <= clock_timestamp() then (select count(*) from public.round_answers z where z.round_id = r.id and z.correct) end as right,
-             case when r.user_id = v_me then (select count(*) from public.round_answers z where z.round_id = r.id and z.correct is null) else 0 end as to_mark
-        from public.group_rounds r left join public.round_answers a on a.round_id = r.id and a.user_id = v_me
-       where r.group_id = p_group and r.created_at > now() - interval '30 days'
-       order by r.created_at desc limit 40) x), '[]'::jsonb));
+    'month', public.dm_rank(p_group, date_trunc('month', now() at time zone 'Africa/Lagos') at time zone 'Africa/Lagos'))
+    || public.dm_round_list(p_group, null);
+end $$;
+
+-- The questions before one that is already on the screen.
+create or replace function public.rounds_older(p_group uuid, p_round uuid) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+begin
+  perform public.dm_member(p_group);
+  return public.dm_round_list(p_group, (select created_at from public.group_rounds where id = p_round and group_id = p_group));
 end $$;
 
 create or replace function public.round_page(p_round uuid) returns jsonb
@@ -203,6 +232,23 @@ begin
   return public.dm_round_json(v);
 end $$;
 
+-- For someone who missed it. No points, and only once the time is over.
+create or replace function public.round_try(p_round uuid, p_body text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare v public.group_rounds := public.dm_round(p_round); v_me uuid := public.dm_me();
+  v_body text := left(trim(regexp_replace(coalesce(p_body, ''), '\s+', ' ', 'g')), 200);
+begin
+  if v_body = '' then raise exception 'no_text'; end if;
+  if v.user_id = v_me then raise exception 'your_question'; end if;
+  if v.ends_at > clock_timestamp() then raise exception 'not_over'; end if;
+  if not exists (select 1 from public.round_answers where round_id = p_round and user_id = v_me) then
+    insert into public.round_tries (round_id, user_id, body, correct)
+    values (p_round, v_me, v_body, case when v.answer <> '' and public.dm_plain(v.answer) = public.dm_plain(v_body) then true end)
+    on conflict do nothing;
+  end if;
+  return public.dm_round_json(v);
+end $$;
+
 create or replace function public.round_mark(p_round uuid, p_user uuid, p_ok boolean) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare v public.group_rounds := public.dm_round(p_round);
@@ -267,10 +313,12 @@ end $$;
 revoke execute on function public.dm_round(uuid), public.dm_plain(text), public.dm_name(uuid), public.dm_ms(timestamptz), public.dm_rank(uuid, timestamptz),
   public.dm_round_json(public.group_rounds), public.dm_close(uuid), public.group_rounds(uuid), public.round_page(uuid), public.round_photo(uuid),
   public.round_new(uuid, text, text, text, int), public.round_answer(uuid, text), public.round_mark(uuid, uuid, boolean), public.round_end(uuid),
-  public.round_reply(uuid, text), public.round_unreply(bigint), public.round_delete(uuid) from public, anon, authenticated;
+  public.round_reply(uuid, text), public.round_unreply(bigint), public.round_delete(uuid),
+  public.dm_round_list(uuid, timestamptz), public.rounds_older(uuid, uuid), public.round_try(uuid, text) from public, anon, authenticated;
 grant execute on function public.group_rounds(uuid), public.round_page(uuid), public.round_photo(uuid),
   public.round_new(uuid, text, text, text, int), public.round_answer(uuid, text), public.round_mark(uuid, uuid, boolean), public.round_end(uuid),
-  public.round_reply(uuid, text), public.round_unreply(bigint), public.round_delete(uuid) to authenticated;
+  public.round_reply(uuid, text), public.round_unreply(bigint), public.round_delete(uuid),
+  public.rounds_older(uuid, uuid), public.round_try(uuid, text) to authenticated;
 
 -- ------------------------------------------------------------ alerts without the wait
 -- The every-minute job is too slow for a one-minute question, so new messages

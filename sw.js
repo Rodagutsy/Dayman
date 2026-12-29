@@ -1,5 +1,5 @@
 /* Dayman service worker — cache the shell, serve offline. */
-var CACHE = 'dayman-v32';
+var CACHE = 'dayman-v33';
 var SHELL = [
   './',
   './index.html',
